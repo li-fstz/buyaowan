@@ -1,0 +1,36 @@
+{
+  "name": "bu-yao-wan",
+  "version": "0.3.0",
+  "description": "不药完 —— 规划什么时候去买药（默认不可买，白名单解禁，黑名单一票否决，支持规则表达式与级联）",
+  "type": "module",
+  "bin": {
+    "byw": "./dist/cli.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx src/cli.ts",
+    "tui": "tsx src/tui/app.tsx",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/cli.js",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "demo": "node src/demo.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@clack/prompts": "^1.9.0",
+    "chalk": "^6.0.1",
+    "commander": "^15.1.0",
+    "ink": "^8.0.0",
+    "ink-text-input": "^6.0.0",
+    "react": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}
