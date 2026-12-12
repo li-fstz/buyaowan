@@ -128,26 +128,8 @@ const FUNCTIONS = new Set([
 
 const UNITS = new Set(['week', 'month', 'year']);
 
-/** 别名叫法 → 正式规则集名 */
-const NAME_ALIASES: Record<string, string> = {
-  国家法定假日: '法定假日',
-  节假日: '法定假日',
-  上班日: '工作日',
-  调休上班: '调休上班日',
-};
-
 /** 数据类集合也必须有定义——缺了就报错，不静默当空集 */
 export const EMPTY_OK_NAMES = new Set<string>();
-
-/** 缺失时给出推荐定义 */
-export const WELL_KNOWN_DEFS: Record<string, string> = {
-  法定假日: '| 2027-01-01 ~ 2027-01-03  2027-02-05 ~ 2027-02-13',
-  调休上班日: '| 2027-01-31 2027-02-14',
-  基础工作日: 'diff (weekday 1 2 3 4 5) 法定假日',
-  工作日: '| 基础工作日 调休上班日',
-};
-
-export const WELL_KNOWN_NAMES = Object.keys(WELL_KNOWN_DEFS);
 
 /** 是否是内置记号（不算规则集引用） */
 function isBuiltinSymbol(text: string): boolean {
@@ -169,7 +151,7 @@ export function parseExpr(source: string, options: ParseOptions = {}): Expr {
   const node = read(source);
 
   const knownSet = options.knownNames
-    ? new Set([...options.knownNames, ...WELL_KNOWN_NAMES])
+    ? new Set(options.knownNames)
     : null;
 
   const check = (n: Ast): void => {
@@ -183,16 +165,15 @@ export function parseExpr(source: string, options: ParseOptions = {}): Expr {
     if (typeof n !== 'string') return;
     if (DATE_RE.test(n) || /^\d{8}$/.test(n)) return;
     if (isBuiltinSymbol(n)) return;
-    const resolved = NAME_ALIASES[n] ?? n;
     if (!knownSet) return;
-    if (knownSet.has(resolved) || EMPTY_OK_NAMES.has(resolved)) return;
-    const looksNatural = /[每且第周月日号]/.test(resolved);
+    if (knownSet.has(n) || EMPTY_OK_NAMES.has(n)) return;
+    // 只在名字以口语词开头时提示「口语写法」——
+    // 「工作日」「法定假日」这类正常名字不该被误报成口语。
+    const looksNatural = /^[每且第]/.test(n);
     const hint = looksNatural
       ? '——口语写法已移除，请写 S-表达式，例如 (weekday 6 0) 或 (nth 1 month 周六)'
-      : WELL_KNOWN_DEFS[resolved]
-        ? `（可以这样定义：byw rules add ${resolved} "${WELL_KNOWN_DEFS[resolved]}"）`
-        : '（先用 byw rules add 定义）';
-    throw new Error(`没有叫「${resolved}」的规则集${hint}`);
+      : '（先用 byw rules add 定义）';
+    throw new Error(`没有叫「${n}」的规则集${hint}`);
   };
 
   check(node);
@@ -374,30 +355,26 @@ function normalizeDate(date: string): ISODate {
 }
 
 function lookup(name: string, ctx: RuleContext): Predicate {
-  const resolved = NAME_ALIASES[name] ?? name;
-  const cached = ctx.cache.get(`name:${resolved}`);
+  const cached = ctx.cache.get(`name:${name}`);
   if (cached) return cached;
 
-  const source = ctx.ruleSets[resolved];
+  const source = ctx.ruleSets[name];
   if (source === undefined || source.trim() === '') {
-    if (EMPTY_OK_NAMES.has(resolved)) {
-      ctx.cache.set(`name:${resolved}`, FALSE);
+    if (EMPTY_OK_NAMES.has(name)) {
+      ctx.cache.set(`name:${name}`, FALSE);
       return FALSE;
     }
-    const hint = WELL_KNOWN_DEFS[resolved]
-      ? `——这样定义：byw rules add ${resolved} "${WELL_KNOWN_DEFS[resolved]}"`
-      : '';
-    throw new Error(`没有叫「${resolved}」的规则集${hint}`);
+    throw new Error(`没有叫「${name}」的规则集`);
   }
 
-  if (ctx.stack.includes(resolved)) {
-    throw new Error(`规则集循环依赖：${[...ctx.stack, resolved].join(' → ')}`);
+  if (ctx.stack.includes(name)) {
+    throw new Error(`规则集循环依赖：${[...ctx.stack, name].join(' → ')}`);
   }
 
-  ctx.stack.push(resolved);
+  ctx.stack.push(name);
   try {
     const predicate = evaluateNode(read(source), ctx);
-    ctx.cache.set(`name:${resolved}`, predicate);
+    ctx.cache.set(`name:${name}`, predicate);
     return predicate;
   } finally {
     ctx.stack.pop();
@@ -463,7 +440,7 @@ export function collectNameRefs(expr: Expr): string[] {
     }
     if (typeof node !== 'string') return;
     if (DATE_RE.test(node) || /^\d{8}$/.test(node) || isBuiltinSymbol(node)) return;
-    found.add(NAME_ALIASES[node] ?? node);
+    found.add(node);
   };
   walk(expr.node);
   return [...found];
