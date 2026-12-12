@@ -351,8 +351,10 @@ function RulesView({ data }: { data: Data }) {
     return (
       <Box flexDirection="column">
         <Text dimColor>还没有规则集。</Text>
-        <Text dimColor>{'  byw rules add 国家法定假日 "2027-01-31 ~ 2027-02-15"'}</Text>
-        <Text dimColor>{'  byw rules add 公司工作日 "基础工作日 + 调休上班日"'}</Text>
+        <Text dimColor>{'  byw rules add 法定假日 "2027-01-31 ~ 2027-02-15"'}</Text>
+        <Text dimColor>{'  byw rules add 调休上班日 "(nth 1 month 周六)"'}</Text>
+        <Text dimColor>{'  byw rules add 基础工作日 "(diff (weekday 1 2 3 4 5) 法定假日)"'}</Text>
+        <Text dimColor>{'  byw rules add 工作日 "(| 基础工作日 调休上班日)"'}</Text>
       </Box>
     );
   }
