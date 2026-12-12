@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { breakdown } from './supply.ts';
 import { canBuyOn, createContext, dayStatus, eventCoversDate } from './calendar.ts';
 import { planMedication } from './planner.ts';
-import { normalizeRelative, parseEventSpec } from './parse.ts';
+import { normalizeRelative, parseEventExpr } from './parse.ts';
 import {
   collectDates,
   collectNameRefs,
@@ -464,14 +464,14 @@ test('相对日期展开', () => {
 });
 
 test('事件定义：S-表达式 / 日期 / 相对日期', () => {
-  assert.equal(parseEventSpec('(weekday 6 0)', TODAY).expr, '(weekday 6 0)');
-  assert.equal(parseEventSpec('20270131-20270215', TODAY).expr, '2027-01-31 ~ 2027-02-15');
-  assert.equal(parseEventSpec('下周末', TODAY).expr, '2026-12-12 ~ 2026-12-13');
-  assert.equal(parseEventSpec('工作日', TODAY, ['工作日']).expr, '工作日');
+  assert.equal(parseEventExpr('(weekday 6 0)', TODAY).expr, '(weekday 6 0)');
+  assert.equal(parseEventExpr('20270131-20270215', TODAY).expr, '2027-01-31 ~ 2027-02-15');
+  assert.equal(parseEventExpr('下周末', TODAY).expr, '2026-12-12 ~ 2026-12-13');
+  assert.equal(parseEventExpr('工作日', TODAY, ['工作日']).expr, '工作日');
 });
 
 test('事件定义：口语规则要报错并给出 S-表达式示例', () => {
-  assert.throws(() => parseEventSpec('每周六周日', TODAY), /S-表达式/);
+  assert.throws(() => parseEventExpr('每周六周日', TODAY), /S-表达式/);
 });
 
 // ── 日期工具 ────────────────────────────────────────────────

@@ -63,12 +63,10 @@ export function normalizeRelative(input: string, today: ISODate): string {
 export interface ParsedEvent {
   /** 规范化后的 S-表达式源码 */
   expr: string;
-  /** 显示用描述 */
-  description: string;
 }
 
 /**
- * 解析一条事件规则。
+ * 解析一条事件表达式。
  *
  * 接受：
  *   - 相对日期（下周末 / 下周五 / 今天 / 明天 / 后天）
@@ -76,7 +74,7 @@ export interface ParsedEvent {
  *   - 规则集名
  *   - S-表达式
  */
-export function parseEventSpec(
+export function parseEventExpr(
   input: string,
   today: ISODate,
   knownNames: string[] = [],
@@ -88,12 +86,13 @@ export function parseEventSpec(
 
   try {
     const compiled = parseExpr(normalized, { knownNames });
-    return { expr: compiled.source, description: compiled.source };
+    return { expr: compiled.source };
   } catch (err) {
     throw new Error(
       `看不懂「${raw}」：${(err as Error).message}\n` +
         '  规则要写 S-表达式，例如：\n' +
         '    (weekday 6 0)                                  每周六、周日\n' +
+        '    法定假日                                        引用已定义的规则集\n' +
         '    (nth 1 month (& 周六 (! 工作日)))               每月第一个非工作日的周六\n' +
         '    2027-01-31 ~ 2027-02-15                        一段区间\n' +
         '    下周末                                          相对日期',

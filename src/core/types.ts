@@ -21,7 +21,7 @@ export interface CalendarEvent {
   id: string;
   kind: EventKind;
   title: string;
-  /** 规则表达式，例如「每周六周日」「工作日 - 法定假日」 */
+  /** 规则表达式，例如「(weekday 6 0)」「(| 工作日 法定假日)」 */
   expr: string;
   note?: string;
 }

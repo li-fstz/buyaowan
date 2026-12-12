@@ -9,7 +9,7 @@ import { cancel, confirm, intro, isCancel, note, outro, text } from '@clack/prom
 
 import { planAll } from './core/planner.ts';
 import { breakdown } from './core/supply.ts';
-import { parseEventSpec } from './core/parse.ts';
+import { parseEventExpr } from './core/parse.ts';
 import { diffDays, formatCN, todayISO, weekdayCN, makeId } from './core/date.ts';
 import {
   collectNameRefs,
@@ -222,7 +222,7 @@ program
       console.log(
         chalk.yellow('\n  ⚠ 默认只有白名单日能买，你现在一条白名单都没有。先加一条：'),
       );
-      console.log(chalk.cyan('    byw events add "每周六周日" --whitelist --title "周末买药日"'));
+      console.log(chalk.cyan('    byw events add "(weekday 6 0)" --whitelist --title "周末买药日"'));
     }
     for (const err of ctx.errors) console.log(chalk.red(`  ⚠ ${err}`));
     console.log();
@@ -424,7 +424,11 @@ events
   .action(() => {
     const data = loadData();
     if (data.events.length === 0) {
-      console.log(chalk.yellow('\n  还没有事件，用 `byw events add "每周六周日" --whitelist` 加一个。\n'));
+      console.log(
+        chalk.yellow(
+          '\n  还没有事件，用 `byw events add "(weekday 6 0)" --whitelist --title "周末买药日"` 加一个。\n',
+        ),
+      );
       return;
     }
     console.log();
@@ -437,18 +441,18 @@ events
 
 events
   .command('add')
-  .description('添加事件：每周六周日 / 每月5号 / 20270131-20270215 / 下周末 / 工作日 …')
-  .argument('<spec>', '事件规则')
+  .description('添加事件。表达式写法：(weekday 6 0) / 2027-01-31 ~ 2027-02-15 / 下周末 / 规则集名')
+  .argument('<expr>', '表达式：S-表达式、日期区间、相对日期或规则集名')
   .option('-w, --whitelist', '白名单（可以买）')
   .option('-b, --blacklist', '黑名单（不能买）')
-  .option('-t, --title <title>', '事件标题')
+  .requiredOption('-t, --title <title>', '事件标题（必填）')
   .action(
-    (spec: string, opts: { whitelist?: boolean; blacklist?: boolean; title?: string }) => {
+    (expr: string, opts: { whitelist?: boolean; blacklist?: boolean; title: string }) => {
       const data = loadData();
       const today = todayISO();
       let parsed;
       try {
-        parsed = parseEventSpec(spec, today, Object.keys(data.ruleSets));
+        parsed = parseEventExpr(expr, today, Object.keys(data.ruleSets));
       } catch (err) {
         console.log(chalk.red(`  ${(err as Error).message}`));
         process.exitCode = 1;
@@ -458,7 +462,7 @@ events
       const ev: CalendarEvent = {
         id: makeId('ev'),
         kind,
-        title: opts.title ?? parsed.description,
+        title: opts.title,
         expr: parsed.expr,
       };
       data.events.push(ev);
@@ -471,13 +475,19 @@ events
 events
   .command('rm')
   .description('删除事件')
-  .argument('<id>', '事件 id 或标题片段')
+  .argument('<id>', '事件 id 或标题（完整匹配）')
   .option('-y, --yes', '不再确认，直接删')
   .action(async (id: string, opts: { yes?: boolean }) => {
     const data = loadData();
-    const ev = data.events.find((e) => e.id === id || e.title.includes(id));
+    const ev = data.events.find((e) => e.id === id || e.title === id);
     if (!ev) {
       console.log(chalk.red(`  找不到事件：${id}`));
+      if (data.events.length > 0) {
+        console.log(chalk.dim('  现存事件（用标题或 id 精确匹配）：'));
+        for (const e of data.events) {
+          console.log(chalk.dim(`    ${e.title}  ${e.id}`));
+        }
+      }
       process.exitCode = 1;
       return;
     }
@@ -567,7 +577,7 @@ rules
   .command('add')
   .description('定义一个规则集，表达式里可以引用其它规则集')
   .argument('<name>', '规则集名称')
-  .argument('<expr>', '表达式，例如「基础工作日 + 调休上班日」')
+  .argument('<expr>', '表达式：S-表达式、日期区间或规则集名，例如「(| 基础工作日 调休上班日)」')
   .action((name: string, expr: string) => {
     const data = loadData();
     const result = validateExpr(data, expr, [name]);
@@ -596,6 +606,10 @@ rules
     const data = loadData();
     if (!(name in data.ruleSets)) {
       console.log(chalk.red(`  没有叫「${name}」的规则集`));
+      const names = Object.keys(data.ruleSets);
+      if (names.length > 0) {
+        console.log(chalk.dim(`  现存规则集：${names.join('、')}`));
+      }
       process.exitCode = 1;
       return;
     }
@@ -629,7 +643,7 @@ rules
 rules
   .command('test')
   .description('看看一条表达式在接下来哪些天命中')
-  .argument('<expr>', '表达式')
+  .argument('<expr>', '表达式：S-表达式、日期区间或规则集名')
   .option('-d, --days <n>', '看未来多少天', '60')
   .option('-t, --today <date>', '基准日期')
   .action((expr: string, opts: { days: string; today?: string }) => {
@@ -670,7 +684,7 @@ rules
 
 program
   .command('demo')
-  .description('写入示例数据（周末买药 / 下周末出门 / 春节禁买 / 国家法定假日级联）')
+  .description('写入示例数据（周末买药 / 下周末出门 / 春节禁买 / 规则集级联）')
   .option('-y, --yes', '不再确认，直接写')
   .action(async (opts: { yes?: boolean }) => {
     if (!opts.yes) {
@@ -727,9 +741,9 @@ if (firstArg && !firstArg.startsWith('-') && !KNOWN_COMMANDS.has(firstArg)) {
     console.log(
       chalk.yellow('\n  没有 holidays 了，节假日也是规则集。这样录：') +
         '\n' +
-        chalk.cyan('    byw rules add 法定假日 "2027-01-01 ~ 2027-01-03 | 2027-02-05 ~ 2027-02-13"') +
+        chalk.cyan('    byw rules add 法定假日 "(| 2027-01-01 ~ 2027-01-03  2027-02-05 ~ 2027-02-13)"') +
         '\n' +
-        chalk.cyan('    byw rules add 调休上班日 "2027-01-31 | 2027-02-14"') +
+        chalk.cyan('    byw rules add 调休上班日 "(| 2027-01-31  2027-02-14)"') +
         '\n',
     );
   } else if (firstArg === 'calendar') {
