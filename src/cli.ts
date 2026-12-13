@@ -5,7 +5,7 @@
 
 import { Command } from 'commander';
 import chalk from 'chalk';
-import { cancel, confirm, intro, isCancel, note, outro, text } from '@clack/prompts';
+import { cancel, confirm, intro, isCancel, note, outro, select, text } from '@clack/prompts';
 
 import { planAll } from './core/planner.ts';
 import { breakdown } from './core/supply.ts';
@@ -441,34 +441,105 @@ events
 
 events
   .command('add')
-  .description('添加事件。表达式写法：(weekday 6 0) / 2027-01-31 ~ 2027-02-15 / 下周末 / 规则集名')
-  .argument('<expr>', '表达式：S-表达式、日期区间、相对日期或规则集名')
+  .description('添加事件。不带参数则进入交互问答')
+  .argument('[expr]', '表达式：S-表达式、日期区间、相对日期或规则集名')
   .option('-w, --whitelist', '白名单（可以买）')
   .option('-b, --blacklist', '黑名单（不能买）')
-  .requiredOption('-t, --title <title>', '事件标题（必填）')
+  .option('-t, --title <title>', '事件标题（必填，除非走交互模式）')
   .action(
-    (expr: string, opts: { whitelist?: boolean; blacklist?: boolean; title: string }) => {
+    async (
+      expr: string | undefined,
+      opts: { whitelist?: boolean; blacklist?: boolean; title?: string },
+    ) => {
       const data = loadData();
       const today = todayISO();
-      let parsed;
-      try {
-        parsed = parseEventExpr(expr, today, Object.keys(data.ruleSets));
-      } catch (err) {
-        console.log(chalk.red(`  ${(err as Error).message}`));
-        process.exitCode = 1;
+
+      // 解析表达式；非法则返回错误信息
+      const parse = (source: string): { expr: string } | { error: string } => {
+        try {
+          return parseEventExpr(source, today, Object.keys(data.ruleSets));
+        } catch (err) {
+          return { error: (err as Error).message };
+        }
+      };
+
+      const save = (kind: 'whitelist' | 'blacklist', title: string, source: string): void => {
+        const ev: CalendarEvent = { id: makeId('ev'), kind, title, expr: source };
+        data.events.push(ev);
+        saveData(data);
+        const tag = kind === 'whitelist' ? chalk.cyan('白名单') : chalk.red('黑名单');
+        console.log(`  ${tag}  ${chalk.bold(ev.title)}  ${chalk.dim(ev.expr)}`);
+      };
+
+      // ── 非交互：给了表达式就要求其余参数齐全 ──
+      if (expr !== undefined) {
+        if (!opts.title) {
+          console.log(chalk.red('  缺少 --title（或不带表达式走交互模式）'));
+          process.exitCode = 1;
+          return;
+        }
+        const result = parse(expr);
+        if ('error' in result) {
+          console.log(chalk.red(`  ${result.error}`));
+          process.exitCode = 1;
+          return;
+        }
+        const kind = opts.whitelist ? 'whitelist' : opts.blacklist ? 'blacklist' : 'whitelist';
+        save(kind, opts.title, result.expr);
         return;
       }
-      const kind = opts.whitelist ? 'whitelist' : opts.blacklist ? 'blacklist' : 'whitelist';
-      const ev: CalendarEvent = {
-        id: makeId('ev'),
-        kind,
-        title: opts.title,
-        expr: parsed.expr,
-      };
-      data.events.push(ev);
-      saveData(data);
-      const tag = kind === 'whitelist' ? chalk.cyan('白名单') : chalk.red('黑名单');
-      console.log(`  ${tag}  ${chalk.bold(ev.title)}  ${chalk.dim(ev.expr)}`);
+
+      // ── 交互模式 ──
+      intro('添加事件');
+
+      // 表达式：不合法就一直问，直到输入合法或取消
+      let exprSource: string | undefined;
+      while (exprSource === undefined) {
+        const answer = await text({
+          message: '规则表达式',
+          placeholder: '例如：(weekday 6 0) 或 2027-01-31 ~ 2027-02-15 或 下周末',
+          validate: (value) => {
+            const raw = value ?? '';
+            if (!raw.trim()) return '不能为空';
+            const result = parse(raw);
+            return 'error' in result ? result.error : undefined;
+          },
+        });
+        if (isCancel(answer)) return cancel('已取消');
+        const result = parse(String(answer));
+        if ('error' in result) {
+          // validate 已经拦住了；这里兜底
+          console.log(chalk.red(result.error));
+          continue;
+        }
+        exprSource = result.expr;
+      }
+
+      const kindAnswer = await select({
+        message: '这条规则是',
+        options: [
+          { value: 'whitelist', label: '白名单（这些天可以买药）' },
+          { value: 'blacklist', label: '黑名单（这些天不能买药）' },
+        ],
+        // 已经用 --blacklist 指定过就默认停在那儿，不让用户白输一遍
+        initialValue: opts.blacklist ? 'blacklist' : 'whitelist',
+      });
+      if (isCancel(kindAnswer)) return cancel('已取消');
+      const kind = kindAnswer as 'whitelist' | 'blacklist';
+      const fallbackTitle = kind === 'whitelist' ? '可以买药' : '不能买药';
+
+      const titleAnswer = await text({
+        message: opts.title ? `事件标题（已给「${opts.title}」，回车确认）` : '事件标题',
+        placeholder: opts.title ? '例如：周末买药日' : `留空则用「${fallbackTitle}」`,
+        // 只在用户显式给了 --title 时预填：预填的光标在末尾，
+        // 用户新输入会拼在后面。兜底默认值改为「留空即用」，不预填。
+        initialValue: opts.title,
+      });
+      if (isCancel(titleAnswer)) return cancel('已取消');
+
+      const title = String(titleAnswer).trim() || fallbackTitle;
+      save(kind, title, exprSource);
+      outro(chalk.green('已添加'));
     },
   );
 

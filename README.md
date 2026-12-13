@@ -262,6 +262,7 @@ byw meds stock <药名> --open-box      # 拆一盒（整盒 -1，散片 +N）
 byw meds rm <药名> [-y]        # -y 跳过确认
 
 byw events list
+byw events add                     # 交互式添加（问表达式 / 黑白名单 / 标题）
 byw events add "(weekday 6 0)" --whitelist --title "周末买药日"
 byw events add "2027-01-31 ~ 2027-02-15" --blacklist --title "过年"
 byw events add "法定假日" --blacklist --title "引用规则集"
