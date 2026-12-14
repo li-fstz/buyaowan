@@ -761,6 +761,12 @@ rules
       '  每月连休 5 天   (day-offset-in-month 1 5)',
       '',
       '数值必须显式比较才算规则——(= (mod (week-index 2027-01-04) 2) 1) 这样写。',
+      '',
+      'nth 数的是「周期内的第几个」，不是「隔几个周期」：',
+      '  (nth 2 week 工作日)   → 每周二 ✅',
+      '  (nth 2 week 周六)     → 恒假（一周只有一个周六）',
+      '  隔周的周六要写  (& (weekday 6) (= (mod (week-index 2027-01-04) 2) 1))',
+      '  nth 的周期边界：week 从周一开始，month 从 1 号，quarter 从季初月 1 号',
     ].join('\n'),
   )
   .action((name: string, expr: string) => {
