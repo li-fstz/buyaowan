@@ -8,9 +8,9 @@ import chalk from 'chalk';
 import { cancel, confirm, intro, isCancel, note, outro, select, text } from '@clack/prompts';
 
 import { planAll } from './core/planner.ts';
-import { breakdown } from './core/supply.ts';
+import { breakdown, registerMissed, unregisterMissed } from './core/supply.ts';
 import { parseEventExpr } from './core/parse.ts';
-import { diffDays, formatCN, todayISO, weekdayCN, makeId } from './core/date.ts';
+import { diffDays, formatCN, todayISO, weekdayCN, makeId, addDays, isISODate } from './core/date.ts';
 import {
   collectNameRefs,
   detectCycle,
@@ -21,7 +21,7 @@ import {
 import { formatDose, parseDose, type DoseFraction } from './core/fraction.ts';
 import { loadData, saveData, toContext, toMedications, toPlanOptions } from './store/store.ts';
 import { DEFAULT_MED, type Data } from './store/schema.ts';
-import type { CalendarEvent, Medication, PurchasePlan } from './core/types.ts';
+import type { CalendarEvent, Medication, PurchasePlan, SupplyBreakdown } from './core/types.ts';
 
 const VERSION = '0.3.0';
 
@@ -58,11 +58,28 @@ function statusTag(plan: PurchasePlan): string {
   return chalk.red('● 会断药');
 }
 
+/**
+ * 库存一行：盘点日的存量 + 这期间吃掉的量 + 现在的实际剩余。
+ *
+ * 有 countedAt 且已经过去几天时，要说清楚「登记时 306 片，这几天吃了 13 片，还剩 293 片」，
+ * 否则用户看到的数字和药盒里的对不上。
+ */
+function supplyLine(supply: SupplyBreakdown): string {
+  const base = `每天 ${supply.doseText} 片 · 还能吃 ${supply.daysLeft} 天`;
+  if (!supply.countedAt || supply.elapsedDays === 0) {
+    return `库存 ${supply.totalPills} 片 · ${base}`;
+  }
+  const missed = supply.missedDays > 0 ? chalk.dim(`（漏服 ${supply.missedDays} 天不计）`) : '';
+  return (
+    `库存 ${supply.totalPills} 片（${supply.countedAt} 盘点）· ` +
+    `已吃 ${supply.consumedPills} 片 · ` +
+    `还剩 ${Math.max(0, supply.usablePills - supply.consumedPills)} 片 · ${base}${missed}`
+  );
+}
+
 function printPlan(plan: PurchasePlan, today: string): void {
   console.log(`\n  ${chalk.bold(plan.name)}${plan.spec ? chalk.dim(`（${plan.spec}）`) : ''}`);
-  console.log(
-    `    库存 ${plan.supply.totalPills} 片 · 每天 ${plan.supply.doseText} 片 · 还能吃 ${plan.supply.daysLeft} 天`,
-  );
+  console.log(`    ${supplyLine(plan.supply)}`);
   console.log(`    药吃到 ${plan.lastDoseDate}（断药日 ${plan.runOutDate}）`);
 
   if (plan.deadline) {
@@ -109,6 +126,11 @@ function medicationById(data: Data, idOrName: string): Medication | undefined {
     data.medications.find((m) => m.id === idOrName) ??
     data.medications.find((m) => m.name.includes(idOrName))
   );
+}
+
+/** commander 的 collect：让同一个 option 可以重复写（--missed a --missed b） */
+function collect(value: string, previous: string[] = []): string[] {
+  return previous.concat([value]);
 }
 
 /** 把用户输入的剂量转成存储值：整数存数字，分数存 {num,den} */
@@ -235,20 +257,21 @@ meds
   .description('列出所有药品和库存')
   .action(() => {
     const data = loadData();
+    const today = todayISO();
     if (data.medications.length === 0) {
       console.log(chalk.yellow('\n  还没有药品，用 `byw meds add` 登记一个。\n'));
       return;
     }
     console.log();
     for (const med of data.medications) {
-      const s = breakdown(med);
+      const s = breakdown(med, today);
       console.log(
         `  ${chalk.bold(med.name)} ${chalk.dim(med.id)}  ${chalk.dim(med.spec ?? '')}`,
       );
       console.log(
-        `    ${med.boxes} 盒 × ${med.pillsPerBox} 片 + ${med.loosePills} 片散 = ${s.totalPills} 片 · ` +
-          `每天 ${s.doseText} 片 · 还能吃 ${s.daysLeft} 天`,
+        `    ${med.boxes} 盒 × ${med.pillsPerBox} 片 + ${med.loosePills} 片散 = ${s.totalPills} 片`,
       );
+      console.log(`    ${supplyLine(s)}`);
     }
     console.log();
   });
@@ -274,12 +297,13 @@ meds
         dosePerDay: toDoseValue(opts.dosePerDay),
         boxes: Math.max(0, Number(opts.boxes) || 0),
         loosePills: Math.max(0, Math.floor(Number(opts.loosePills) || 0)),
+        countedAt: todayISO(),
         pricePerBox: opts.price ? Number(opts.price) || undefined : undefined,
       };
       const data = loadData();
       data.medications.push(med);
       saveData(data);
-      const supply = breakdown(med);
+      const supply = breakdown(med, med.countedAt);
       console.log(chalk.green(`  已登记：${med.name}（${med.id}）`));
       console.log(
         chalk.dim(
@@ -334,6 +358,7 @@ meds
       dosePerDay: parsedDose.den === 1 ? parsedDose.num : { num: parsedDose.num, den: parsedDose.den },
       boxes: Math.max(0, Number(boxes) || 0),
       loosePills: Math.max(0, Math.floor(Number(loose) || 0)),
+      countedAt: todayISO(),
       pricePerBox: price ? Number(price) || undefined : undefined,
     };
     const data = loadData();
@@ -344,13 +369,16 @@ meds
 
 meds
   .command('stock')
-  .description('登记买了多少药 / 拆盒')
+  .description('登记买了多少药 / 拆盒 / 漏服')
   .argument('<id>', '药品 id 或名称片段')
   .option('--add-boxes <n>', '增加整盒数')
   .option('--add-pills <n>', '增加散装片数')
-  .option('--set-boxes <n>', '设置为整盒数')
-  .option('--set-pills <n>', '设置为散装片数')
+  .option('--set-boxes <n>', '设置为整盒数（视为今天盘点）')
+  .option('--set-pills <n>', '设置为散装片数（视为今天盘点）')
   .option('--open-box', '拆一盒：整盒 -1，散片 +每盒片数')
+  .option('--missed <date>', '登记某天漏服（这天不扣库存），如 2026-12-13（可重复）', collect)
+  .option('--missed-days <n>', '登记最近 N 天漏服')
+  .option('--un-miss <date>', '撤销某天的漏服登记')
   .action(
     (
       id: string,
@@ -360,6 +388,9 @@ meds
         setBoxes?: string;
         setPills?: string;
         openBox?: boolean;
+        missed?: string[];
+        missedDays?: string;
+        unMiss?: string;
       },
     ) => {
       const data = loadData();
@@ -369,6 +400,60 @@ meds
         process.exitCode = 1;
         return;
       }
+      const today = todayISO();
+
+      // ── 漏服登记 ──
+      if (opts.missed && opts.missed.length > 0) {
+        const dates: string[] = [];
+        for (const raw of opts.missed) {
+          const date = raw.trim();
+          if (!isISODate(date)) {
+            console.log(chalk.red(`  日期格式不对（要 YYYY-MM-DD）：${raw}`));
+            process.exitCode = 1;
+            return;
+          }
+          dates.push(date);
+        }
+        const added = registerMissed(med, dates);
+        console.log(
+          chalk.green(
+            added.length
+              ? `  ${med.name}：登记 ${added.length} 天漏服（${added.join('、')}）—— 这几天不扣库存`
+              : `  ${med.name}：这些天已经登记过漏服了`,
+          ),
+        );
+      }
+      if (opts.missedDays !== undefined) {
+        const n = Math.max(0, Math.floor(Number(opts.missedDays) || 0));
+        const dates: string[] = [];
+        for (let i = 1; i <= n; i += 1) dates.push(addDays(today, -i));
+        const added = registerMissed(med, dates);
+        console.log(
+          chalk.green(
+            added.length
+              ? `  ${med.name}：登记最近 ${added.length} 天漏服（${added[0]} ~ ${added[added.length - 1]}）`
+              : `  ${med.name}：这几天已经登记过漏服了`,
+          ),
+        );
+      }
+      if (opts.unMiss) {
+        const date = opts.unMiss.trim();
+        if (unregisterMissed(med, date)) {
+          console.log(chalk.green(`  ${med.name}：撤销 ${date} 的漏服登记`));
+        } else {
+          console.log(chalk.yellow(`  ${med.name}：${date} 没有漏服登记`));
+        }
+      }
+      if ((opts.missed && opts.missed.length > 0) || opts.missedDays !== undefined || opts.unMiss) {
+        saveData(data);
+        const s = breakdown(med, today);
+        console.log(chalk.dim(`    ${supplyLine(s)}`));
+        return;
+      }
+
+      // ── 库存变动 ──
+      // --set-* 是「盘点」：把当前实际存量写进去，盘点日改为今天
+      const isSet = opts.setBoxes !== undefined || opts.setPills !== undefined;
       if (opts.setBoxes !== undefined) med.boxes = Math.max(0, Number(opts.setBoxes) || 0);
       if (opts.setPills !== undefined) {
         med.loosePills = Math.max(0, Math.floor(Number(opts.setPills) || 0));
@@ -381,13 +466,19 @@ meds
         med.boxes -= 1;
         med.loosePills += med.pillsPerBox;
       }
+      // 盘点后，库存就是今天的实际存量；之前记的漏服已反映在盘点值里
+      if (isSet) {
+        med.countedAt = today;
+        med.missedDoses = [];
+      }
       saveData(data);
-      const s = breakdown(med);
+      const s = breakdown(med, today);
       console.log(
         chalk.green(
           `  ${med.name}：${med.boxes} 盒 + ${med.loosePills} 片散 = ${s.totalPills} 片，还能吃 ${s.daysLeft} 天`,
         ),
       );
+      if (isSet) console.log(chalk.dim(`    已按今天（${today}）重新盘点`));
     },
   );
 

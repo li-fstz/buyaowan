@@ -43,7 +43,7 @@ export function planMedication(
   options: PlanOptions,
 ): PurchasePlan {
   const today = options.today;
-  const supply = breakdown(med);
+  const supply = breakdown(med, today);
   const daysLeft = supply.daysLeft;
 
   const lastDoseDate = daysLeft > 0 ? addDays(today, daysLeft - 1) : addDays(today, -1);

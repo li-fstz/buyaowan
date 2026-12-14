@@ -13,6 +13,10 @@ export const MedicationSchema = z.object({
   ]),
   boxes: z.number().min(0),
   loosePills: z.number().int().min(0),
+  /** 库存盘点日：boxes/loosePills 是这一天的存量，之后按日剂量扣减 */
+  countedAt: z.string().optional(),
+  /** 漏服日期：这些天没吃药，不扣库存 */
+  missedDoses: z.array(z.string()).optional(),
   pricePerBox: z.number().nonnegative().optional(),
   openShelfDays: z.number().int().positive().optional(),
   note: z.string().optional(),
@@ -32,7 +36,7 @@ export const SettingsSchema = z.object({
 });
 
 export const DataSchema = z.object({
-  version: z.literal(4),
+  version: z.literal(5),
   settings: SettingsSchema,
   medications: z.array(MedicationSchema),
   events: z.array(EventSchema),

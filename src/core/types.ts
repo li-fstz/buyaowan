@@ -50,6 +50,14 @@ export interface Medication {
   boxes: number;
   /** 库存：已经拆出来的散片 */
   loosePills: number;
+  /**
+   * 库存盘点日：boxes/loosePills 是这一天的实际存量。
+   * 从这天到今天，每过一天扣一次日剂量；漏服的日子（见 missedDoses）不扣。
+   * 不填 = 认为库存就是今天的量（不做时间扣减）。
+   */
+  countedAt?: ISODate;
+  /** 漏服日期：这些天没吃药，不扣库存（ISO 日期） */
+  missedDoses?: ISODate[];
   /** 单盒价格（元），可选 */
   pricePerBox?: number;
   /** 开封后必须用完的天数（如滴眼液 28 天）；不填 = 不限 */
@@ -63,7 +71,7 @@ export interface SupplyBreakdown {
   dosePerDay: number;
   /** 每天吃多少片（显示用，如 "1/3"） */
   doseText: string;
-  /** 名义总片数 = 整盒片数 + 散片 */
+  /** 名义总片数 = 整盒片数 + 散片（盘点当天的存量） */
   totalPills: number;
   /** 受「开封后限用」约束后的实际可用片数 */
   usablePills: number;
@@ -75,6 +83,14 @@ export interface SupplyBreakdown {
   boxDays: number;
   /** 是否受开封保质期限制 */
   shelfLimited: boolean;
+  /** 库存盘点日；没有则表示不按时间扣减 */
+  countedAt?: ISODate;
+  /** 从盘点日到今天，实际吃掉了多少片 */
+  consumedPills: number;
+  /** 从盘点日到今天，过去多少天（不含今天） */
+  elapsedDays: number;
+  /** 其中漏服的天数 */
+  missedDays: number;
 }
 
 /** 哪些日子允许买药 */
@@ -134,4 +150,3 @@ export interface PurchasePlan {
   /** 逐日命中情况（给 tiny 日历打点用） */
   dayMarks: DayCandidate[];
 }
-

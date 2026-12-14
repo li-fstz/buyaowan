@@ -18,10 +18,10 @@ import TextInput from 'ink-text-input';
 
 import { MiniCalendar } from './MiniCalendar.tsx';
 import { planAll, resolvePolicy } from '../core/planner.ts';
-import { breakdown } from '../core/supply.ts';
+import { breakdown, registerMissed } from '../core/supply.ts';
 import { dayStatus, type PlanContext } from '../core/calendar.ts';
 import { buildMiniCalendar, type Mark } from '../core/minical.ts';
-import { formatCN, todayISO, weekdayCN } from '../core/date.ts';
+import { formatCN, todayISO, weekdayCN, addDays } from '../core/date.ts';
 import { loadData, saveData, toContext, toMedications, toPlanOptions } from '../store/store.ts';
 import type { Data } from '../store/schema.ts';
 import type { ISODate, Medication, PurchasePlan } from '../core/types.ts';
@@ -43,8 +43,7 @@ function App() {
     const now = new Date(`${today}T00:00:00Z`);
     return { year: now.getUTCFullYear(), month: now.getUTCMonth() + 1 };
   });
-  const [mode, setMode] = useState<'normal' | 'boxes' | 'pills'>('normal');
-  const [input, setInput] = useState('');
+  const [mode, setMode] = useState<'normal' | 'boxes' | 'pills'>('normal');  const [input, setInput] = useState('');
 
   const meds = useMemo(() => toMedications(data), [data]);
   const options = useMemo(() => toPlanOptions(data, today), [data, today]);
@@ -138,6 +137,19 @@ function App() {
         saveData(next);
         setData(next);
       }
+      return;
+    }
+    if (inputKey === 'm') {
+      // 登记昨天漏服——漏服不扣库存
+      const next = structuredClone(data);
+      const target = next.medications.find((m) => m.id === med.id);
+      if (target) {
+        const added = registerMissed(target, [addDays(today, -1)]);
+        if (added.length > 0) {
+          saveData(next);
+          setData(next);
+        }
+      }
     }
   });
 
@@ -191,7 +203,7 @@ function App() {
             policyLabel={policy === 'whitelist-only' ? '只有白名单日能买' : '除黑名单外都能买'}
           />
         )}
-        {view === 1 && <MedsView meds={meds} cursor={cursor} />}
+        {view === 1 && <MedsView meds={meds} cursor={cursor} today={today} />}
         {view === 2 && <EventsView data={data} />}
         {view === 3 && <RulesView data={data} />}
       </Box>
@@ -199,7 +211,7 @@ function App() {
       <Box marginTop={1} flexDirection="column">
         {mode === 'normal' ? (
           <Text dimColor>
-            ↑↓ 选药品 · ←→ 切月 · t 回本月 · b 登记买了多少盒 · s 登记散片 · r 拆一盒 · q 退出
+            ↑↓ 选药品 · ←→ 切月 · t 回本月 · b 登记买了多少盒 · s 登记散片 · r 拆一盒 · m 昨天漏服 · q 退出
           </Text>
         ) : (
           <Box>
@@ -306,21 +318,30 @@ function PlanView({
   );
 }
 
-function MedsView({ meds, cursor }: { meds: Medication[]; cursor: number }) {
+function MedsView({ meds, cursor, today }: { meds: Medication[]; cursor: number; today: string }) {
   if (meds.length === 0) return <Text dimColor>还没有药品。</Text>;
   return (
     <>
       {meds.map((med, index) => {
-        const s = breakdown(med);
+        const s = breakdown(med, today);
+        const remaining = Math.max(0, s.usablePills - s.consumedPills);
         return (
-          <Box key={med.id}>
-            <Text color={index === cursor ? 'green' : undefined} bold={index === cursor}>
-              {index === cursor ? '❯ ' : '  '}
-              {med.name}{' '}
-            </Text>
-            <Text dimColor>
-              {`${med.boxes} 盒×${med.pillsPerBox} + ${med.loosePills} 片散 = ${s.totalPills} 片 · 每天 ${s.doseText} 片 · 还能吃 ${s.daysLeft} 天`}
-            </Text>
+          <Box key={med.id} flexDirection="column">
+            <Box>
+              <Text color={index === cursor ? 'green' : undefined} bold={index === cursor}>
+                {index === cursor ? '❯ ' : '  '}
+                {med.name}{' '}
+              </Text>
+              <Text dimColor>
+                {`${med.boxes} 盒×${med.pillsPerBox} + ${med.loosePills} 片散 = ${s.totalPills} 片 · 每天 ${s.doseText} 片 · 还能吃 ${s.daysLeft} 天`}
+              </Text>
+            </Box>
+            {s.elapsedDays > 0 && (
+              <Text dimColor>
+                {`  ${s.countedAt} 盘点，已吃 ${s.consumedPills} 片，还剩 ${remaining} 片`}
+                {s.missedDays > 0 ? `（漏服 ${s.missedDays} 天不计）` : ''}
+              </Text>
+            )}
           </Box>
         );
       })}

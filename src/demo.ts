@@ -68,7 +68,7 @@ console.log(`   调休上班日：${makeups.join(' ')}`);
 
 for (const med of meds) {
   const plan = planMedication(med, ctx, options);
-  const supply = breakdown(med);
+  const supply = breakdown(med, TODAY);
 
   console.log(`\n💊 ${med.name}${med.spec ? `（${med.spec}）` : ''}`);
   console.log(
