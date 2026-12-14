@@ -56,6 +56,47 @@ export function daysInMonth(year: number, month: number): number {
 }
 
 /**
+ * ISO 8601 周号（1-53），周一为一周之始。
+ *
+ * ISO 规则：含该周周四的那一年算作「归属年」，所以
+ * 2027-01-01（周五）属于 2026 年的第 53 周。
+ */
+export function isoWeekNumber(date: ISODate): number {
+  const d = new Date(parseDate(date));
+  // 挪到本周周四——ISO 周的归属由周四决定
+  d.setUTCDate(d.getUTCDate() + 3 - ((d.getUTCDay() + 6) % 7));
+  const isoYear = d.getUTCFullYear();
+  const jan4 = new Date(Date.UTC(isoYear, 0, 4));
+  const week1Monday = new Date(jan4);
+  week1Monday.setUTCDate(jan4.getUTCDate() - ((jan4.getUTCDay() + 6) % 7));
+  return 1 + Math.round((d.getTime() - week1Monday.getTime()) / (7 * MS_PER_DAY));
+}
+
+/** 一年中的第几天（1-366，闰年 366） */
+export function dayOfYear(date: ISODate): number {
+  const [y, m, d] = date.split('-').map(Number);
+  return diffDays(`${y}-01-01`, date) + 1;
+}
+
+/**
+ * 连续周序号（从基准日算起，永不回绕）。
+ *
+ * 和 ISO 周号的区别：ISO 周号在年初会从 53 跳回 1，
+ * 于是「奇偶周」判定在跨年处会失效（1 月初连续两个周六奇偶相同）。
+ * 连续周序号没有这个问题——它只增不减，适合「大周/小周」这种
+ * 按周次交替的排班。
+ */
+export function weekIndex(date: ISODate, base: ISODate): number {
+  // 挪到本周周一，两边都挪，这样整周对齐
+  const mondayOf = (d: ISODate): number => {
+    const t = parseDate(d);
+    const dow = new Date(t).getUTCDay();
+    return t - ((dow + 6) % 7) * MS_PER_DAY;
+  };
+  return Math.round((mondayOf(date) - mondayOf(base)) / (7 * MS_PER_DAY));
+}
+
+/**
  * 生成月历网格（周一为每周第一天），返回 6 行 × 7 列。
  * 上/下月补位的日期同样返回，调用方按是否同月决定是否置灰。
  */

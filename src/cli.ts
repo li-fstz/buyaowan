@@ -739,7 +739,30 @@ rules
   .command('add')
   .description('定义一个规则集，表达式里可以引用其它规则集')
   .argument('<name>', '规则集名称')
-  .argument('<expr>', '表达式：S-表达式、日期区间或规则集名，例如「(| 基础工作日 调休上班日)」')
+  .argument(
+    '<expr>',
+    '表达式：S-表达式、日期区间或规则集名，例如「(| 基础工作日 调休上班日)」',
+  )
+  .addHelpText(
+    'after',
+    [
+      '',
+      '可用原语（完整说明见 README）：',
+      '  谓词  (weekday 6 0)  (day-of-month 5)  (month-of-year 2)  (year 2027)  (range d1 d2)',
+      '  组合  (| …)  (& …)  (! …)  (diff …)  (shift p n)  (nth k unit p)',
+      '  数值  (day-index d)  (mod a b)  (week-index d)  (week-of-year)  (day-of-year)',
+      '  比较  (= a b)  (!= a b)  (< a b)  (<= a b)  (> a b)  (>= a b)',
+      '  位置  (day-offset-in-month k n)  (last-day-of-month)  (in-cycle d k r …)',
+      '        (first-after d p)  (last-before d p)',
+      '',
+      '例：',
+      '  三班倒早/中班   (in-cycle 2027-01-03 8 0 1)',
+      '  大周小周        (& (weekday 1 2 3 4 5 6) (| (= (mod (week-index 2027-01-04) 2) 1) (! (= (weekday) 6))))',
+      '  每月连休 5 天   (day-offset-in-month 1 5)',
+      '',
+      '数值必须显式比较才算规则——(= (mod (week-index 2027-01-04) 2) 1) 这样写。',
+    ].join('\n'),
+  )
   .action((name: string, expr: string) => {
     const data = loadData();
     const result = validateExpr(data, expr, [name]);

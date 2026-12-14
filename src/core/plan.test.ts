@@ -188,7 +188,7 @@ test('nth：unit 可以是 week / year', () => {
 test('nth 的参数校验', () => {
   const ctx = exprCtx();
   assert.throws(() => matches(parseExpr('(nth 0 month 周六)'), '2027-01-02', ctx), /不能是 0/);
-  assert.throws(() => matches(parseExpr('(nth 1 decade 周六)'), '2027-01-02', ctx), /week \/ month \/ year/);
+  assert.throws(() => matches(parseExpr('(nth 1 decade 周六)'), '2027-01-02', ctx), /week \/ month \/ quarter \/ year/);
   assert.throws(() => matches(parseExpr('(nth 1 month)'), '2027-01-02', ctx), /需要 3 个参数/);
 });
 
