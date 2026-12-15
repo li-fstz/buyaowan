@@ -17,6 +17,7 @@ import React, { useMemo, useState } from 'react';
 import TextInput from 'ink-text-input';
 
 import { MiniCalendar } from './MiniCalendar.tsx';
+import { RuleForm } from './RuleForm.tsx';
 import { planAll, resolvePolicy } from '../core/planner.ts';
 import { breakdown, registerMissed } from '../core/supply.ts';
 import { dayStatus, type PlanContext } from '../core/calendar.ts';
@@ -44,10 +45,15 @@ function App() {
     return { year: now.getUTCFullYear(), month: now.getUTCMonth() + 1 };
   });
   const [mode, setMode] = useState<'normal' | 'boxes' | 'pills'>('normal');  const [input, setInput] = useState('');
+  // 正在编辑的规则集名（null = 不在编辑）
+  const [editingRule, setEditingRule] = useState<string | null>(null);
+  // 规则列表的光标（药品和规则各用各的）
+  const [ruleCursor, setRuleCursor] = useState(0);
 
   const meds = useMemo(() => toMedications(data), [data]);
   const options = useMemo(() => toPlanOptions(data, today), [data, today]);
   const ctx: PlanContext = useMemo(() => toContext(data, today), [data, today]);
+  const ruleNames = useMemo(() => Object.keys(data.ruleSets), [data]);
 
   const plans: PurchasePlan[] = useMemo(
     () => planAll(meds, ctx, options),
@@ -76,6 +82,8 @@ function App() {
   }, [plans, ctx, month, today]);
 
   useInput((inputKey, key) => {
+    // 编辑规则时，键盘归表单管
+    if (editingRule) return;
     if (mode !== 'normal') {
       if (key.escape) {
         setMode('normal');
@@ -101,10 +109,18 @@ function App() {
       return;
     }
     if (key.upArrow) {
+      if (view === 3) {
+        setRuleCursor((c) => Math.max(0, c - 1));
+        return;
+      }
       setCursor((c) => Math.max(0, c - 1));
       return;
     }
     if (key.downArrow) {
+      if (view === 3) {
+        setRuleCursor((c) => Math.min(Math.max(0, ruleNames.length - 1), c + 1));
+        return;
+      }
       setCursor((c) => Math.min(Math.max(0, meds.length - 1), c + 1));
       return;
     }
@@ -114,6 +130,15 @@ function App() {
     }
     if (key.rightArrow) {
       setMonth((m) => shiftMonth(m.year, m.month, 1));
+      return;
+    }
+    // 规则视图：e 进入表单编辑
+    if (view === 3) {
+      if (inputKey === 'e') {
+        const target = ruleNames[ruleCursor];
+        if (target) setEditingRule(target);
+        return;
+      }
       return;
     }
     const med = meds[cursor];
@@ -172,6 +197,26 @@ function App() {
 
   const selectedMed = meds[cursor];
 
+  // 编辑规则时，整个界面让位给表单
+  if (editingRule && data.ruleSets[editingRule] !== undefined) {
+    return (
+      <RuleForm
+        name={editingRule}
+        source={data.ruleSets[editingRule]!}
+        ruleSets={ruleNames.filter((n) => n !== editingRule)}
+        definitions={data.ruleSets}
+        onSave={(source) => {
+          const next = structuredClone(data);
+          next.ruleSets[editingRule] = source;
+          saveData(next);
+          setData(next);
+          setEditingRule(null);
+        }}
+        onCancel={() => setEditingRule(null)}
+      />
+    );
+  }
+
   return (
     <Box flexDirection="column" paddingX={1}>
       <Box>
@@ -205,13 +250,15 @@ function App() {
         )}
         {view === 1 && <MedsView meds={meds} cursor={cursor} today={today} />}
         {view === 2 && <EventsView data={data} />}
-        {view === 3 && <RulesView data={data} />}
+        {view === 3 && <RulesView data={data} cursor={ruleCursor} />}
       </Box>
 
       <Box marginTop={1} flexDirection="column">
         {mode === 'normal' ? (
           <Text dimColor>
-            ↑↓ 选药品 · ←→ 切月 · t 回本月 · b 登记买了多少盒 · s 登记散片 · r 拆一盒 · m 昨天漏服 · q 退出
+            {view === 3
+              ? '↑↓ 选规则 · e 编辑（可视化表单） · 1-4 切换页面 · q 退出'
+              : '↑↓ 选药品 · ←→ 切月 · t 回本月 · b 登记买了多少盒 · s 登记散片 · r 拆一盒 · m 昨天漏服 · q 退出'}
           </Text>
         ) : (
           <Box>
@@ -366,7 +413,7 @@ function EventsView({ data }: { data: Data }) {
   );
 }
 
-function RulesView({ data }: { data: Data }) {
+function RulesView({ data, cursor }: { data: Data; cursor: number }) {
   const names = Object.keys(data.ruleSets);
   if (names.length === 0) {
     return (
@@ -381,12 +428,16 @@ function RulesView({ data }: { data: Data }) {
   }
   return (
     <>
-      {names.map((name) => (
+      {names.map((name, i) => (
         <Box key={name}>
-          <Text bold>{name}</Text>
+          <Text bold color={i === cursor ? 'green' : undefined}>
+            {i === cursor ? '▸ ' : '  '}
+            {name}
+          </Text>
           <Text dimColor>{`  = ${data.ruleSets[name]}`}</Text>
         </Box>
       ))}
+      <Text dimColor>{'  按 e 编辑选中的规则（可视化表单）'}</Text>
     </>
   );
 }

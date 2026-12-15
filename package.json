@@ -14,7 +14,7 @@
     "tui": "tsx src/tui/app.tsx",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/cli.js",
-    "test": "node --test \"src/**/*.test.ts\" \"tests/**/*.test.ts\"",
+    "test": "node --import tsx --test \"src/**/*.test.ts\" \"src/**/*.test.tsx\" \"tests/**/*.test.ts\"",
     "demo": "node src/demo.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
