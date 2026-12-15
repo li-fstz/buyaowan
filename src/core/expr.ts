@@ -64,7 +64,9 @@ import {
 } from './date.ts';
 
 // ── 词法 / 语法 ──────────────────────────────────────────────
-export type Ast = string | number | Ast[];
+// AST 的类型定义在 ast.ts（那里还有通用遍历/改写）
+export type { Ast } from './ast.ts';
+import { walk, collectRefs, type Ast } from './ast.ts';
 
 const DATE_RE = /^\d{4}-\d{1,2}-\d{1,2}$/;
 
@@ -222,12 +224,12 @@ export function parseExpr(source: string, options: ParseOptions = {}): Expr {
     ? new Set(options.knownNames)
     : null;
 
-  const check = (n: Ast): void => {
+  // 校验：遍历一遍，遇到不对的就抛
+  walk(node, (n) => {
     if (Array.isArray(n)) {
       const head = n[0];
       if (typeof head !== 'string') throw new Error('括号里第一个必须是函数名');
       if (!FUNCTIONS.has(head)) throw new Error(`没有叫「${head}」的函数`);
-      for (const arg of n.slice(1)) check(arg);
       return;
     }
     if (typeof n !== 'string') return;
@@ -242,9 +244,8 @@ export function parseExpr(source: string, options: ParseOptions = {}): Expr {
       ? '——口语写法已移除，请写 S-表达式，例如 (weekday 6 0) 或 (nth 1 month 周六)'
       : '（先用 byw rules add 定义）';
     throw new Error(`没有叫「${n}」的规则集${hint}`);
-  };
+  });
 
-  check(node);
   return { source: print(node), node };
 }
 
@@ -254,17 +255,17 @@ export function print(node: Ast): string {
   if (typeof node === 'string') return node;
   if (node.length === 0) return '()';
   // 区间印回 d1 ~ d2，别展开成 (range d1 d2)
-  if (
-    node.length === 3 &&
-    node[0] === 'range' &&
-    typeof node[1] === 'string' &&
-    typeof node[2] === 'string' &&
-    DATE_RE.test(node[1]) &&
-    DATE_RE.test(node[2])
-  ) {
-    return `${node[1]} ~ ${node[2]}`;
-  }
+  if (isDateRange(node)) return `${node[1]} ~ ${node[2]}`;
   return `(${node.map(print).join(' ')})`;
+}
+
+/** 是不是「两个日期组成的区间」 */
+function isDateRange(node: Ast): node is [string, string, string] {
+  if (!Array.isArray(node)) return false;
+  if (node.length !== 3 || node[0] !== 'range') return false;
+  const [, from, to] = node;
+  if (typeof from !== 'string' || typeof to !== 'string') return false;
+  return DATE_RE.test(from) && DATE_RE.test(to);
 }
 
 export function describe(expr: Expr | string): string {
@@ -784,18 +785,10 @@ export function collectDates(
 
 /** 收集表达式引用到的规则集（不含内置记号） */
 export function collectNameRefs(expr: Expr): string[] {
-  const found = new Set<string>();
-  const walk = (node: Ast): void => {
-    if (Array.isArray(node)) {
-      for (const arg of node.slice(1)) walk(arg);
-      return;
-    }
-    if (typeof node !== 'string') return;
-    if (DATE_RE.test(node) || isBuiltinSymbol(node)) return;
-    found.add(node);
-  };
-  walk(expr.node);
-  return [...found];
+  return collectRefs(expr.node, (name) => {
+    if (DATE_RE.test(name) || isBuiltinSymbol(name)) return false;
+    return true;
+  });
 }
 
 /** 检测规则集之间的循环依赖 */
