@@ -17,6 +17,7 @@ import {
   matches,
   parseExpr,
   describe as describeExpr,
+  describeHuman,
 } from './core/expr.ts';
 import { formatDose, parseDose, type DoseFraction } from './core/fraction.ts';
 import { loadData, saveData, toContext, toMedications, toPlanOptions } from './store/store.ts';
@@ -835,7 +836,7 @@ rules
 
 rules
   .command('test')
-  .description('看看一条表达式在接下来哪些天命中')
+  .description('看看一条表达式在接下来哪些天命中（会用人话说明这条规则）')
   .argument('<expr>', '表达式：S-表达式、日期区间或规则集名')
   .option('-d, --days <n>', '看未来多少天', '60')
   .option('-t, --today <date>', '基准日期')
@@ -867,7 +868,7 @@ rules
         return;
       }
     }
-    console.log(`\n  ${chalk.bold(describeExpr(parsed))} → 未来 ${days} 天命中 ${hits.length} 天`);
+    console.log(`\n  ${chalk.bold(describeHuman(parsed))} → 未来 ${days} 天命中 ${hits.length} 天`);
     if (hits.length === 0) {
       console.log(chalk.dim('  （没有命中）'));
     } else {

@@ -67,6 +67,7 @@ import {
 // AST 的类型定义在 ast.ts（那里还有通用遍历/改写）
 export type { Ast } from './ast.ts';
 import { walk, collectRefs, type Ast } from './ast.ts';
+import { describeAst } from './describe.ts';
 
 const DATE_RE = /^\d{4}-\d{1,2}-\d{1,2}$/;
 
@@ -268,6 +269,12 @@ function isDateRange(node: Ast): node is [string, string, string] {
   return DATE_RE.test(from) && DATE_RE.test(to);
 }
 
+/**
+ * 规范化一条表达式——**返回源码**，用来存进磁盘。
+ *
+ * ⚠️ 别和 `describeHuman()` 搞混：这个函数的输出会被写进数据文件，
+ * 必须是能再解析回去的源码，不能是人话描述。
+ */
 export function describe(expr: Expr | string): string {
   if (typeof expr === 'string') {
     try {
@@ -277,6 +284,22 @@ export function describe(expr: Expr | string): string {
     }
   }
   return expr.source;
+}
+
+/**
+ * 说成人话——用来显示（CLI 输出、UI 预览）。
+ *
+ * 识别不了就退回源码，调用方可以据此判断「这条得用源码编辑」。
+ */
+export function describeHuman(expr: Expr | string): string {
+  if (typeof expr === 'string') {
+    try {
+      return describeAst(read(expr));
+    } catch {
+      return expr;
+    }
+  }
+  return describeAst(expr.node);
 }
 
 // ── 求值 ────────────────────────────────────────────────────
