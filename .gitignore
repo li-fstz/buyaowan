@@ -9,3 +9,7 @@ mobile/.expo/
 mobile/expo-out/
 mobile/expo-out-dev/
 mobile/.tmpbundle/
+mobile/android/
+mobile/ios/
+mobile/expo-out-ios/
+mobile/expo-out-android/

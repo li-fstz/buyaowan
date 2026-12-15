@@ -5,6 +5,7 @@
  * 所以这里用 Metro 的 bundler API 出一个**纯 JS** 包再查。
  */
 import { createRequire } from 'node:module';
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,7 +15,15 @@ const { getDefaultConfig } = require('expo/metro-config');
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const workspaceRoot = path.resolve(projectRoot, '..');
-const outFile = path.join(projectRoot, '.tmpbundle', 'bundle.js');
+const tmpDir = path.join(projectRoot, '.tmpbundle');
+const outFile = path.join(tmpDir, 'bundle.js');
+
+// 临时目录指到工程内——系统临时目录在某些环境里写不了
+// （hermesc 就是这么挂的，见 build.mjs 的注释）
+mkdirSync(tmpDir, { recursive: true });
+process.env.TMPDIR = tmpDir;
+process.env.TEMP = tmpDir;
+process.env.TMP = tmpDir;
 
 const config = await Metro.loadConfig({ config: path.join(projectRoot, 'metro.config.js') });
 config.resolver.sourceExts.push('ts', 'tsx');
