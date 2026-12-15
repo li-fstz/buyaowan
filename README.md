@@ -450,7 +450,7 @@ byw tui                          # 打开终端界面（计划 + 日历在一起
 │   │   ├── planner.ts   规划算法
 │   │   ├── minical.ts   tiny 日历
 │   │   └── plan.test.ts 39 项测试
-│   ├── store/           数据持久化（zod 校验 + 原子写 + v1→v2 迁移）
+│   ├── store/           数据持久化（zod 校验 + 原子写）
 │   ├── cli.ts           命令行入口（plan / meds / events / rules）
 │   ├── tui/             Ink 界面（计划+日历融合 / 药品 / 事件 / 规则）
 │   └── demo.ts          零依赖演示（node src/demo.ts 直接看效果）

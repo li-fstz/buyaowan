@@ -23,6 +23,21 @@ function run(dataDir: string, args: string[]): string {
   });
 }
 
+/** 跑一条会失败的命令，把 stdout+stderr 一起拿回来（CLI 把错误打在 stdout） */
+function runExpectFail(dataDir: string, args: string[]): { output: string; code: number } {
+  try {
+    const out = execFileSync(process.execPath, [cliPath, ...args], {
+      env: { ...process.env, BYW_DATA_DIR: dataDir, FORCE_COLOR: '0' },
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    return { output: out, code: 0 };
+  } catch (err) {
+    const e = err as { stdout?: string; stderr?: string; status?: number };
+    return { output: `${e.stdout ?? ''}${e.stderr ?? ''}`, code: e.status ?? 1 };
+  }
+}
+
 function readData(dataDir: string): any {
   return JSON.parse(readFileSync(path.join(dataDir, 'data.json'), 'utf8'));
 }
@@ -46,7 +61,7 @@ const BASE = {
   ruleSets: {},
 };
 
-test('v4 数据自动迁移到 v5，补 countedAt', () => {
+test('v4 数据不做迁移：报错并告诉用户怎么改', () => {
   // 深拷贝——浅拷贝会共享 medications 数组，删 countedAt 会影响其他测试
   const v4 = {
     ...BASE,
@@ -59,10 +74,17 @@ test('v4 数据自动迁移到 v5，补 countedAt', () => {
   };
   const dir = makeDataDir(v4);
   try {
-    run(dir, ['plan']);
+    // 版本不对 → 直接报错，不静默当空数据
+    const { output, code } = runExpectFail(dir, ['plan']);
+    assert.match(output, /数据文件是 v4/);
+    // 错误信息要自带改法
+    assert.match(output, /重新盘点/);
+    assert.match(output, /--set-pills/);
+    // 退出码非 0
+    assert.notEqual(code, 0);
+    // 数据文件本身没被动过
     const data = readData(dir);
-    assert.equal(data.version, 5);
-    assert.ok(data.medications[0].countedAt, '应补上 countedAt');
+    assert.equal(data.version, 4, '不该被自动改写');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

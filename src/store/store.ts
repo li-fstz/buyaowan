@@ -1,4 +1,9 @@
-/** 数据读写：本地 JSON 文件（原子写入）+ 旧版本迁移 */
+/**
+ * 数据读写：本地 JSON 文件（原子写入）。
+ *
+ * 不做版本迁移——旧版本数据直接报错，并告诉用户怎么改。
+ * 这和规则表达式的处理一致：错误信息自带正确写法，不写迁移脚本。
+ */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -6,7 +11,6 @@ import path from 'node:path';
 
 import { DataSchema, DEFAULT_SETTINGS, type Data } from './schema.ts';
 import { createContext, type PlanContext } from '../core/calendar.ts';
-import { todayISO } from '../core/date.ts';
 import type { Medication, PlanOptions } from '../core/types.ts';
 
 export function dataDir(): string {
@@ -27,71 +31,57 @@ export function emptyData(): Data {
   };
 }
 
-/** 旧版本数据 → 明确要求先迁移，绝不静默改坏 */
+/**
+ * 版本不对 → 明确报错，并告诉用户怎么改。
+ *
+ * 不做自动迁移，也不写迁移脚本——和规则表达式的处理一致：
+ * 错误信息自带正确写法。
+ */
 function assertCurrentVersion(raw: unknown): void {
   const version = (raw as { version?: number } | null)?.version ?? 1;
-  if (version !== 5) {
+  if (version === 5) return;
+  if (version === 4) {
     throw new Error(
-      `数据文件是旧语法（v${version}），当前引擎是 v5。先迁移：\n` +
-        `  node scripts/migrate-syntax.ts ${dataFile()}`,
+      `数据文件是 v4，当前引擎是 v5。v4 的药品没有「盘点日」字段——\n` +
+        `每味药重新盘点一次就行（把当前实际存量写进去）：\n` +
+        `  byw meds stock <药名> --set-pills <当前散装片数>\n` +
+        `  byw meds stock <药名> --set-boxes <当前整盒数>`,
     );
   }
-}
-
-/**
- * v4 → v5：给药品补 countedAt（库存盘点日）。
- *
- * v4 里 boxes/loosePills 没有时间戳，无法知道是哪天的存量。
- * 迁移时一律按「今天盘点」处理——保持 v4 的显示结果不变，
- * 之后随时间扣减才逐步生效。
- */
-function migrateV4toV5(raw: Record<string, unknown>): Record<string, unknown> {
-  const meds = Array.isArray(raw.medications) ? raw.medications : [];
-  return {
-    ...raw,
-    version: 5,
-    medications: meds.map((m) => ({
-      ...(m as Record<string, unknown>),
-      countedAt: (m as Record<string, unknown>).countedAt ?? todayISO(),
-    })),
-  };
+  throw new Error(
+    `数据文件是 v${version}，当前引擎是 v5。` +
+      `这个版本太旧了，请重新建一份数据文件：\n` +
+      `  ${dataFile()}`,
+  );
 }
 
 /**
  * 读取数据；文件不存在或损坏时返回空数据。
  *
- * v4 → v5 自动迁移：给药品补 countedAt（盘点日 = 今天）。
- * 这是一次无损迁移——v4 的 boxes/loosePills 保持不变，只是从「今天的存量」
- * 变成「今天的盘点」，之后随时间扣减才逐步生效。
+ * 版本不对会**抛错**而不是静默当空数据——否则用户会以为
+ * 自己登记的药品全没了。
  */
 export function loadData(): Data {
   const file = dataFile();
   if (!existsSync(file)) return emptyData();
+
+  let raw: unknown;
   try {
-    let raw = JSON.parse(readFileSync(file, 'utf8')) as unknown;
-
-    // v4 → v5 自动迁移（只补 countedAt，不动别的）
-    const version = (raw as { version?: number } | null)?.version ?? 1;
-    if (version === 4) {
-      raw = migrateV4toV5(raw as Record<string, unknown>);
-      // 写回，让迁移只发生一次
-      try {
-        writeFileSync(file, `${JSON.stringify(raw, null, 2)}\n`, 'utf8');
-      } catch {
-        /* 写不回去也不影响本次运行 */
-      }
-    }
-
-    assertCurrentVersion(raw);
-    const parsed = DataSchema.safeParse(raw);
-    if (!parsed.success) {
-      console.error('⚠ 数据文件格式有问题，已忽略：', parsed.error.issues[0]?.message);
-      return emptyData();
-    }
-    return parsed.data;
+    raw = JSON.parse(readFileSync(file, 'utf8')) as unknown;
   } catch {
+    console.error(`⚠ 数据文件读不出来，按空数据处理：${file}`);
     return emptyData();
   }
+
+  // 版本不对 → 直接抛，别吞
+  assertCurrentVersion(raw);
+
+  const parsed = DataSchema.safeParse(raw);
+  if (!parsed.success) {
+    console.error('⚠ 数据文件格式有问题，已忽略：', parsed.error.issues[0]?.message);
+    return emptyData();
+  }
+  return parsed.data;
 }
 
 /** 原子写入 */

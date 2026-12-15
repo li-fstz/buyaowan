@@ -955,4 +955,11 @@ if (firstArg && !firstArg.startsWith('-') && !KNOWN_COMMANDS.has(firstArg)) {
   process.exit(1);
 }
 
-await program.parseAsync(process.argv);
+try {
+  await program.parseAsync(process.argv);
+} catch (err) {
+  // 未预期的错误（比如数据文件版本不对）——给友好提示，别甩堆栈
+  const message = (err as Error).message ?? String(err);
+  console.log(chalk.red(`\n  ${message}\n`));
+  process.exitCode = 1;
+}
