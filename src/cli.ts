@@ -767,6 +767,8 @@ rules
       '  (nth 2 week 周六)     → 恒假（一周只有一个周六）',
       '  隔周的周六要写  (& (weekday 6) (= (mod (week-index 2027-01-04) 2) 1))',
       '  nth 的周期边界：week 从周一开始，month 从 1 号，quarter 从季初月 1 号',
+      '',
+      '日期字面值必须带横杠：2027-01-31。八位连写 20270131 是整数，不是日期。',
     ].join('\n'),
   )
   .action((name: string, expr: string) => {

@@ -68,28 +68,45 @@ export type Ast = string | number | Ast[];
 
 const DATE_RE = /^\d{4}-\d{1,2}-\d{1,2}$/;
 
-/** 括号读入（含区间语法糖） */
+/**
+ * 括号读入（含区间语法糖）
+ *
+ * 日期字面值必须带横杠（2027-01-01）；8 位连写（20270101）是纯整数。
+ * 紧凑写法已停用，但**不写迁移脚本**——错误信息直接给出正确写法，
+ * 用户照着改就行。
+ */
 export function read(source: string): Ast {
-  const DATE_TOKEN = '(\\d{4}-\\d{1,2}-\\d{1,2}|\\d{8})';
-  const iso = (v: string): string =>
-    v.length === 8 ? `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)}` : v;
+  // 日期一律带横杠：2027-01-01。紧凑写法（20270101）现在是纯整数。
+  const DATE_TOKEN = '(\\d{4}-\\d{1,2}-\\d{1,2})';
+
+  // 紧凑写法的「组合形状」已停用——明确报错，别让它变成费解的算术错误。
+  // 注意：单个 8 位数字是合法整数（20270101 = 两千零二十万零一），不报错。
+  const compactRange = /\d{8}\s*[~～至到-]\s*\d{8}/.exec(source);
+  if (compactRange) {
+    throw new Error(
+      `紧凑日期区间已停用——请写成 2027-01-31 ~ 2027-02-15` +
+        `（紧凑写法里 20270131 是整数，不是日期）`,
+    );
+  }
+  const compactPlus = /\d{8}\s*\+\s*\d+/.exec(source);
+  if (compactPlus) {
+    throw new Error(
+      `紧凑日期的「+N 天」写法已停用——请写成 2027-01-01 + 3` +
+        `（紧凑写法里 20270101 是整数，不是日期）`,
+    );
+  }
 
   const sugar = source
     // 起始日 + N 天：含当天，一共 N 天（+3 = 放三天）
     .replace(new RegExp(`${DATE_TOKEN}\\s*\\+\\s*(\\d+)`, 'g'), (_m, day: string, n: string) => {
       const days = Number(n);
       if (days < 1) throw new Error('起始日+N 的 N 至少是 1（N 表示一共几天）');
-      const start = iso(day);
-      return `(range ${start} ${addDays(start, days - 1)})`;
+      return `(range ${day} ${addDays(day, days - 1)})`;
     })
     .replace(
       /(\d{4}-\d{1,2}-\d{1,2})\s*[~～至到]\s*(\d{4}-\d{1,2}-\d{1,2})/g,
       '(range $1 $2)',
-    )
-    .replace(/(\d{8})\s*[~～至到-]\s*(\d{8})/g, (_m, a: string, b: string) => {
-      const iso = (v: string) => `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)}`;
-      return `(range ${iso(a)} ${iso(b)})`;
-    });
+    );
 
   const tokens = sugar
     .replace(/\(/g, ' ( ')
@@ -113,8 +130,7 @@ export function read(source: string): Ast {
       return list;
     }
     if (token === ')') throw new Error('括号不匹配：多余的 )');
-    // 8 位纯数字是紧凑日期（20270101），不是普通数字
-    if (/^\d{8}$/.test(token)) return token;
+    // 8 位纯数字就是整数（yyyymmdd）。日期要写成 2027-01-01。
     if (/^-?\d+$/.test(token)) return Number(token);
     return token;
   };
@@ -215,7 +231,7 @@ export function parseExpr(source: string, options: ParseOptions = {}): Expr {
       return;
     }
     if (typeof n !== 'string') return;
-    if (DATE_RE.test(n) || /^\d{8}$/.test(n)) return;
+    if (DATE_RE.test(n)) return;
     if (isBuiltinSymbol(n)) return;
     if (!knownSet) return;
     if (knownSet.has(n) || EMPTY_OK_NAMES.has(n)) return;
@@ -235,10 +251,7 @@ export function parseExpr(source: string, options: ParseOptions = {}): Expr {
 // ── 打印 ────────────────────────────────────────────────────
 export function print(node: Ast): string {
   if (typeof node === 'number') return String(node);
-  if (typeof node === 'string') {
-    // 紧凑日期归一成 ISO，存进去更可读
-    return /^\d{8}$/.test(node) ? compactDate(node) : node;
-  }
+  if (typeof node === 'string') return node;
   if (node.length === 0) return '()';
   // 区间印回 d1 ~ d2，别展开成 (range d1 d2)
   if (
@@ -373,7 +386,7 @@ function evaluateValue(node: Ast, ctx: RuleContext, date: ISODate): number {
     case 'day-index': {
       if (args.length === 0) return diffDays(ctx.today, date);
       if (args.length !== 1) throw new Error('day-index 最多 1 个参数（基准日）');
-      return diffDays(requireDate(args[0]), date);
+      return diffDays(requireDate(args[0], 'day-index'), date);
     }
     case 'mod': {
       verifyArity(head, args, 2);
@@ -389,7 +402,7 @@ function evaluateValue(node: Ast, ctx: RuleContext, date: ISODate): number {
       // 连续周序号（从基准日算起，永不回绕）——大小周/隔周用它，不用 ISO 周号
       if (args.length === 0) return weekIndex(date, ctx.today);
       if (args.length !== 1) throw new Error('week-index 最多 1 个参数（基准日）');
-      return weekIndex(date, requireDate(args[0]));
+      return weekIndex(date, requireDate(args[0], 'week-index'));
     }
     case 'day-of-year':
       verifyArity(head, args, 0);
@@ -435,7 +448,7 @@ function requireValueNode(node: Ast, ctx: RuleContext, date: ISODate, fn: string
   if (typeof node === 'string' && !DUAL_VALUE_FUNCTIONS.has(node)) {
     const wd = WEEKDAY_NAMES[node];
     if (wd !== undefined) return wd;
-    if (DATE_RE.test(node) || /^\d{8}$/.test(node)) {
+    if (DATE_RE.test(node)) {
       throw new Error(`${fn} 的参数不能是日期字面量（要数值，比如 (= (day-of-month) 15)）`);
     }
     throw new Error(`${fn} 的参数要用数值表达式，不能是规则集「${node}」`);
@@ -447,10 +460,6 @@ function evaluateNode(node: Ast, ctx: RuleContext): Predicate | ValuePredicate {
   if (typeof node === 'string') {
     if (DATE_RE.test(node)) {
       const day = normalizeDate(node);
-      return (date) => date === day;
-    }
-    if (/^\d{8}$/.test(node)) {
-      const day = compactDate(node);
       return (date) => date === day;
     }
     const wd = WEEKDAY_NAMES[node];
@@ -466,6 +475,15 @@ function evaluateNode(node: Ast, ctx: RuleContext): Predicate | ValuePredicate {
   }
 
   if (typeof node === 'number') {
+    // 8 位数字多半是想写日期——给出可直接照抄的改法
+    if (String(node).length === 8) {
+      const y = String(node).slice(0, 4);
+      const m = String(node).slice(4, 6);
+      const d = String(node).slice(6, 8);
+      throw new Error(
+        `${node} 现在是整数了。日期要写成 ${y}-${m}-${d}（紧凑写法已停用）`,
+      );
+    }
     throw new Error(`孤立的数字 ${node} 不是规则`);
   }
 
@@ -476,6 +494,10 @@ function evaluateNode(node: Ast, ctx: RuleContext): Predicate | ValuePredicate {
 
   // 数值层节点直接出现在谓词位置 → 提示要用比较
   if (VALUE_FUNCTIONS.has(head)) {
+    // 先查参数——「基准日写成整数」比「要用比较」更能指出问题
+    if ((head === 'day-index' || head === 'week-index') && args.length === 1) {
+      requireDate(args[0], head);
+    }
     const sample =
       head === 'day-index'
         ? '(= (day-index 2027-01-03) 0)'
@@ -535,8 +557,8 @@ function evaluateNode(node: Ast, ctx: RuleContext): Predicate | ValuePredicate {
     }
     case 'range': {
       verifyArity(head, args, 2);
-      const start = requireDate(args[0]);
-      const end = requireDate(args[1]);
+      const start = requireDate(args[0], 'range');
+      const end = requireDate(args[1], 'range');
       return (date) => diffDays(start, date) >= 0 && diffDays(date, end) >= 0;
     }
     case 'weekday': {
@@ -595,7 +617,7 @@ function evaluateNode(node: Ast, ctx: RuleContext): Predicate | ValuePredicate {
     case 'in-cycle': {
       // (in-cycle <基准日> <周期> <余数…>)：距基准日天数 mod 周期 ∈ 余数集合
       if (args.length < 3) throw new Error('in-cycle 至少需要 3 个参数（基准日 周期 余数…）');
-      const base = requireDate(args[0]);
+      const base = requireDate(args[0], 'in-cycle');
       const period = requireNumber(args[1], 'in-cycle 的第二个参数是周期天数');
       if (period < 1) throw new Error('in-cycle 的周期至少是 1 天');
       const offsets = args.slice(2).map((a) => requireNumber(a, 'in-cycle 的余数是整数'));
@@ -608,14 +630,14 @@ function evaluateNode(node: Ast, ctx: RuleContext): Predicate | ValuePredicate {
     case 'first-after': {
       // (first-after <基准日> <谓词>)：基准日之后第一个满足谓词的日期
       verifyArity(head, args, 2);
-      const base = requireDate(args[0]);
+      const base = requireDate(args[0], 'first-after');
       const p = asPredicate(evaluateNode(args[1], ctx), '「first-after」的第二个参数');
       return (date) => date > base && p(date) && !anyBetween(p, base, date);
     }
     case 'last-before': {
       // (last-before <基准日> <谓词>)：基准日之前最后一个满足谓词的日期
       verifyArity(head, args, 2);
-      const base = requireDate(args[0]);
+      const base = requireDate(args[0], 'last-before');
       const p = asPredicate(evaluateNode(args[1], ctx), '「last-before」的第二个参数');
       return (date) => date < base && p(date) && !anyBetween(p, date, base);
     }
@@ -646,15 +668,20 @@ function requireNumber(node: Ast | undefined, message: string): number {
   return node;
 }
 
-function requireDate(node: Ast | undefined): ISODate {
-  if (typeof node !== 'string') throw new Error('这里需要日期字面量');
+function requireDate(node: Ast | undefined, fn = ''): ISODate {
+  const where = fn ? `${fn} 的` : '';
+  if (typeof node === 'number') {
+    const s = String(node);
+    if (s.length === 8) {
+      throw new Error(
+        `${where}参数要用日期字面量：${s} 是整数，写成 ${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`,
+      );
+    }
+    throw new Error(`${where}参数要用日期字面量`);
+  }
+  if (typeof node !== 'string') throw new Error(`${where}参数要用日期字面量`);
   if (DATE_RE.test(node)) return normalizeDate(node);
-  if (/^\d{8}$/.test(node)) return compactDate(node);
-  throw new Error(`「${node}」不是日期字面量（要 2027-01-01 或 20270101 这种）`);
-}
-
-function compactDate(value: string): ISODate {
-  return `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
+  throw new Error(`「${node}」不是日期字面量（要 2027-01-01 这种）`);
 }
 
 function normalizeDate(date: string): ISODate {
@@ -764,7 +791,7 @@ export function collectNameRefs(expr: Expr): string[] {
       return;
     }
     if (typeof node !== 'string') return;
-    if (DATE_RE.test(node) || /^\d{8}$/.test(node) || isBuiltinSymbol(node)) return;
+    if (DATE_RE.test(node) || isBuiltinSymbol(node)) return;
     found.add(node);
   };
   walk(expr.node);

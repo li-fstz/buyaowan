@@ -81,7 +81,6 @@ test('表达式：日期 / 区间 / 星期 / 每天', () => {
   assert.equal(check('2027-01-01', '2027-01-02'), false);
   assert.equal(check('2027-01-31 ~ 2027-02-15', '2027-02-01'), true);
   assert.equal(check('2027-01-31 ~ 2027-02-15', '2027-02-16'), false);
-  assert.equal(check('20270131 ~ 20270215', '2027-02-01'), true);
 
   assert.equal(check('周六', '2026-12-19'), true);
   assert.equal(check('周六', '2026-12-20'), false);
@@ -107,22 +106,73 @@ test('区间语法糖：d1 ~ d2 与 起始日+N 天', () => {
     collectDates(parseExpr(source), '2027-01-01', '2027-01-06', ctx);
 
   assert.deepEqual(dates('2027-01-01 ~ 2027-01-03'), ['2027-01-01', '2027-01-02', '2027-01-03']);
-  assert.deepEqual(dates('20270101-20270103'), ['2027-01-01', '2027-01-02', '2027-01-03']);
   // +N = 含当天，一共 N 天（+3 = 放三天）
-  assert.deepEqual(dates('20270101+1'), ['2027-01-01']);
-  assert.deepEqual(dates('20270101+2'), ['2027-01-01', '2027-01-02']);
-  assert.deepEqual(dates('20270101+3'), ['2027-01-01', '2027-01-02', '2027-01-03']);
+  assert.deepEqual(dates('2027-01-01+1'), ['2027-01-01']);
+  assert.deepEqual(dates('2027-01-01+2'), ['2027-01-01', '2027-01-02']);
   assert.deepEqual(dates('2027-01-01+3'), ['2027-01-01', '2027-01-02', '2027-01-03']);
-  assert.throws(() => parseExpr('20270101+0'), /至少是 1/);
-  // 单独的 8 位日期
-  assert.deepEqual(dates('20270101'), ['2027-01-01']);
-  assert.deepEqual(dates('(range 20270101 20270103)'), [
+  assert.throws(() => parseExpr('2027-01-01+0'), /至少是 1/);
+  assert.deepEqual(dates('2027-01-01'), ['2027-01-01']);
+  assert.deepEqual(dates('(range 2027-01-01 2027-01-03)'), [
     '2027-01-01',
     '2027-01-02',
     '2027-01-03',
   ]);
-  // 存储/显示时归一成 ISO
-  assert.equal(describeExpr(parseExpr('20270101')), '2027-01-01');
+});
+
+test('紧凑日期写法已停用：8 位数字现在是整数', () => {
+  const ctx = exprCtx();
+  // 紧凑区间 → 明确报错，不是费解的算术错误
+  assert.throws(() => parseExpr('20270101-20270103'), /紧凑日期区间已停用/);
+  // 紧凑的 +N 天 → 同样明确
+  assert.throws(() => parseExpr('20270101+3'), /紧凑日期的「\+N 天」写法已停用/);
+  // 单独的 8 位数字：求值时报「这是整数了」（解析不报错——它语法上是合法整数）
+  assert.throws(
+    () => matches(parseExpr('20270101'), '2027-01-01', ctx),
+    /20270101 现在是整数了.*2027-01-01/s,
+  );
+  // 日期位置要带横杠
+  assert.throws(
+    () => matches(parseExpr('(day-index 20270101)'), '2027-01-01', ctx),
+    /是整数.*2027-01-01/s,
+  );
+});
+
+test('紧凑写法停用后不需要迁移脚本——错误信息自带正确写法', () => {
+  // 这条测试是「不需要迁移」的根据：
+  // 用户照着错误信息改一行就能修好，不需要脚本批量处理。
+  const cases: Array<[string, RegExp]> = [
+    // 报错信息里必须出现可直接照抄的正确写法
+    ['20270101-20270103', /请写成 2027-01-31 ~ 2027-02-15/],
+    ['20270101+3', /请写成 2027-01-01 \+ 3/],
+  ];
+  for (const [src, pattern] of cases) {
+    let message = '';
+    try {
+      parseExpr(src);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    assert.match(message, pattern, `${src} 的报错应给出正确写法`);
+  }
+
+  // 谓词位置的 8 位数字：报错里也要带正确写法
+  let message = '';
+  try {
+    matches(parseExpr('20270101'), '2027-01-01', exprCtx());
+  } catch (err) {
+    message = (err as Error).message;
+  }
+  assert.match(message, /日期要写成 2027-01-01/);
+});
+
+test('8 位数字在数值层就是整数（yyyymmdd）', () => {
+  const ctx = exprCtx();
+  const check = (source: string, date: string) => matches(parseExpr(source), date, ctx);
+  // 20270101 = 两千零二十万零一
+  assert.equal(check('(= 20270101 20270101)', '2027-01-01'), true);
+  assert.equal(check('(= 20270101 20270102)', '2027-01-01'), false);
+  // 可以参与算术
+  assert.equal(check('(= (+ 20270101 1) 20270102)', '2027-01-01'), true);
 });
 
 test('表达式：并 / 交 / 差 / 取反', () => {
@@ -465,9 +515,11 @@ test('相对日期展开', () => {
 
 test('事件定义：S-表达式 / 日期 / 相对日期', () => {
   assert.equal(parseEventExpr('(weekday 6 0)', TODAY).expr, '(weekday 6 0)');
-  assert.equal(parseEventExpr('20270131-20270215', TODAY).expr, '2027-01-31 ~ 2027-02-15');
+  assert.equal(parseEventExpr('2027-01-31 ~ 2027-02-15', TODAY).expr, '2027-01-31 ~ 2027-02-15');
   assert.equal(parseEventExpr('下周末', TODAY).expr, '2026-12-12 ~ 2026-12-13');
   assert.equal(parseEventExpr('工作日', TODAY, ['工作日']).expr, '工作日');
+  // 紧凑写法已停用，报错要指出正确写法
+  assert.throws(() => parseEventExpr('20270131-20270215', TODAY), /2027-01-31 ~ 2027-02-15/);
 });
 
 test('事件定义：口语规则要报错并给出 S-表达式示例', () => {
