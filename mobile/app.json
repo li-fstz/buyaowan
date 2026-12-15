@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "不药完",
+    "slug": "bu-yao-wan",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "scheme": "buyaowan",
+    "splash": {
+      "resizeMode": "contain",
+      "backgroundColor": "#111111"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.buyaowan.app"
+    },
+    "android": {
+      "package": "com.buyaowan.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#111111"
+      }
+    },
+    "web": {
+      "bundler": "metro"
+    }
+  }
+}

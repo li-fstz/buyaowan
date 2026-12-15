@@ -2,3 +2,10 @@ node_modules/
 dist/
 *.log
 .DS_Store
+
+# 手机端
+mobile/node_modules/
+mobile/.expo/
+mobile/expo-out/
+mobile/expo-out-dev/
+mobile/.tmpbundle/
