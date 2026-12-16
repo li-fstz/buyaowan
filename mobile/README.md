@@ -15,11 +15,14 @@ npm start            # 起 Metro，终端会显示二维码
 
 | 你有 | 怎么做 |
 |---|---|
+| **想先在电脑上看看** | `npm run web` → 浏览器打开 http://localhost:8081 |
 | **安卓手机** | 装 [Expo Go](https://play.google.com/store/apps/details?id=host.exp.exponent)，扫码即可 |
 | **iPhone** | 装 Expo Go，扫码（同 Wi-Fi 下） |
 | **模拟器** | `npm run run:android` / `npm run run:ios`（要 Android Studio / Xcode） |
 
 > `npm start` 不需要打包，改代码即时热更新——**日常测试用这个**。
+> `npm run web` 用 react-native-web 把 RN 组件映射到 DOM，
+> **在浏览器里就能看布局**（本项目的布局 bug 就是这么找出来的）。
 
 ---
 
@@ -33,7 +36,28 @@ npm start
 
 改 `src/components/*.tsx` 里的代码，手机上立刻刷新。
 
-### 2. 验证「能不能打包」（CI / 提交前）
+### 2. 在浏览器里看（不用手机）
+
+```bash
+npm run web
+```
+
+浏览器打开 http://localhost:8081。
+
+想截某个界面的图，或者量布局有没有溢出，用这两个脚本：
+
+```bash
+node scripts/shot.mjs http://localhost:8081/ out.png 430 932
+node scripts/measure-layout.mjs http://localhost:8081/ 430 932
+```
+
+- `shot.mjs` —— 按手机视口截图（**用 CDP 的移动端模拟**，
+  不是 `--window-size`——那个的布局视口跟真机不一样，会误判）
+- `measure-layout.mjs` —— 找出比视口宽的元素（横向溢出会导致内容被截断）
+
+两个脚本都用 Edge/Chrome 的 DevTools 协议，不需要额外装 puppeteer。
+
+### 3. 验证「能不能打包」（CI / 提交前）
 
 ```bash
 npm run verify:bundle     # 出纯 JS 包，检查引擎代码在里面
@@ -42,9 +66,9 @@ npm run build:android     # 出 Android 的
 ```
 
 > **`build:*` 出的是 JS bundle，不是可安装的 App。**
-> 要真正能装的 .ipa / .apk，看第 3 条。
+> 要真正能装的 .ipa / .apk，看第 4 条。
 
-### 3. 出可安装的 App
+### 4. 出可安装的 App
 
 ```bash
 npm run prebuild          # 生成 android/ 和 ios/ 原生工程（首次）
@@ -60,7 +84,7 @@ npx eas build --platform android --profile preview
 
 ---
 
-## Windows 上的两个坑（已处理）
+## Windows 上的三个坑（已处理）
 
 ### 坑 1：hermesc 写临时目录被拒
 
@@ -78,6 +102,28 @@ Windows 上 `npx` 是 `npx.cmd`，`spawnSync('npx', …)` 会失败（退出码 
 
 **已处理**：`scripts/build.mjs` 直接 `node node_modules/expo/bin/cli` 调 expo。
 
+### 坑 3：写任何文件都会让 dev server 崩掉 ⚠️
+
+这是最烦的一个：
+
+```
+Error: ENOENT: no such file or directory, watch
+'...\src\components\.RuleEditor.tsx.8700.<uuid>.tmpdir'
+```
+
+**根因**：metro-file-map 的 `NodeWatcher._watchdir()` 里
+`fs.watch(dir, {...})` **同步抛 ENOENT**（它 watch 的是 Metro 自己刚建、
+又刚删掉的临时目录）。metro 虽然有 `isIgnorableFileError()`，
+但那是给**异步 'error' 事件**用的——同步抛出的异常走不到那儿，
+于是整个 dev server 挂掉。
+
+**已处理**：`metro.config.js` 里包了一层 `fs.watch`，
+遇到 ENOENT 就返回一个空 watcher（ENOENT 的意思就是「那个目录没了」，
+本来就不该致命）。实测连写 20 个文件都不再崩。
+
+> **验证方法**：起服务 → 在 `src/components/`、`scripts/`、`src/` 下各写几个
+> 文件 → 看服务还在不在 → 再请求一次 bundle 看能不能出包。
+
 ---
 
 ## 目录结构
@@ -92,8 +138,11 @@ mobile/
       BottomSheet.tsx         底部选择面板
     theme.ts                  尺寸与颜色（44pt 触摸目标写死在常量里）
   scripts/
-    build.mjs                 打包（处理了上面两个坑）
+    build.mjs                 打包（处理了上面的坑 1、2）
     verify-bundle.mjs         验证引擎代码进了包
+    shot.mjs                  按手机视口截图
+    measure-layout.mjs        找出横向溢出的元素
+    inspect-node.mjs          量某个具体节点的盒子
   metro.config.js             跨目录 import 引擎
 ```
 

@@ -13,3 +13,4 @@ mobile/android/
 mobile/ios/
 mobile/expo-out-ios/
 mobile/expo-out-android/
+.tmp_shot/

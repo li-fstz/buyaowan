@@ -191,7 +191,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
     case 'exclude':
       return (
         <Card
-          title="排除"
+          title="保留，但排除这些"
           onAdd={() => {
             const result = addCondition(form, path, 'ref', ctx);
             if (result.ok) onChange(result.form);
@@ -239,7 +239,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
     case 'firstAfter':
     case 'lastBefore':
       return (
-        <Card title={labelOf(form)}>
+        <Card title={cardTitleOf(form)}>
           <NodeView
             form={form.child}
             path={[...path, 0]}
@@ -358,7 +358,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
     case 'everyDay':
     case 'lastDayOfMonth':
       return (
-        <Row label={labelOf(form)}>
+        <Row label={cardTitleOf(form)}>
           <Text style={styles.valueDim}>（没什么可改的）</Text>
         </Row>
       );
@@ -452,40 +452,45 @@ function Row({
 }) {
   return (
     <View style={styles.row}>
+      <View style={styles.rowHead}>
+        <Text style={styles.rowLabel}>{label}</Text>
+        {onRemove ? (
+          <Pressable
+            onPress={onRemove}
+            style={({ pressed }) => [styles.removeBtn, pressed && styles.rowPressed]}
+            accessibilityRole="button"
+            accessibilityLabel={`删除「${label}」条件`}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          >
+            <Text style={styles.removeText}>×</Text>
+          </Pressable>
+        ) : null}
+      </View>
       <Pressable
         onPress={onTap}
         disabled={!onTap}
-        style={({ pressed }) => [styles.rowMain, pressed && onTap && styles.rowPressed]}
+        style={({ pressed }) => [styles.rowControl, pressed && onTap && styles.rowPressed]}
         accessibilityRole={onTap ? 'button' : undefined}
       >
-        <Text style={styles.rowLabel}>{label}</Text>
-        <View style={styles.rowControl}>{children}</View>
+        {children}
       </Pressable>
-      {onRemove ? (
-        <Pressable
-          onPress={onRemove}
-          style={({ pressed }) => [styles.removeBtn, pressed && styles.rowPressed]}
-          accessibilityRole="button"
-          accessibilityLabel={`删除「${label}」条件`}
-          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-        >
-          <Text style={styles.removeText}>×</Text>
-        </Pressable>
-      ) : null}
     </View>
   );
 }
 
-function labelOf(form: FormNode): string {
+/** 卡片标题——要带上单位，不能只写「第几个」 */
+function cardTitleOf(form: FormNode): string {
   switch (form.kind) {
     case 'offset':
       return '往后几天';
-    case 'nth':
-      return '第几个';
+    case 'nth': {
+      const unit = form.unit === 'week' ? '每周' : '每月';
+      return `${unit}第几个`;
+    }
     case 'firstAfter':
-      return '之后第一个';
+      return '之后第一个满足的';
     case 'lastBefore':
-      return '之前最后一个';
+      return '之前最后一个满足的';
     case 'everyDay':
       return '每天';
     case 'lastDayOfMonth':
@@ -503,6 +508,8 @@ const styles = StyleSheet.create({
   content: {
     padding: space.lg,
     paddingBottom: space.xl * 2,
+    // 让卡片按容器宽度拉伸，而不是按内容算宽
+    alignItems: 'stretch',
   },
   card: {
     backgroundColor: color.card,
@@ -511,6 +518,8 @@ const styles = StyleSheet.create({
     marginBottom: touch.gap,
     borderWidth: 1,
     borderColor: color.border,
+    // 用 stretch 不用 width:'100%'——在 RNW 里百分比宽度会按内容算宽，导致溢出
+    alignSelf: 'stretch',
   },
   cardTitle: {
     color: color.textDim,
@@ -532,15 +541,20 @@ const styles = StyleSheet.create({
   negatedPrefix: {
     color: color.textDim,
     fontSize: font.body,
-    paddingTop: space.md,
+    // 和下面那一行的标签文字对齐（标签行高 28，文字约 18 高 → 差 5）
+    paddingTop: 5,
   },
   negatedBody: {
     flex: 1,
   },
   row: {
+    alignSelf: 'stretch',
+  },
+  rowHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.sm,
+    gap: space.xs,
+    minHeight: 28,
   },
   rowMain: {
     flex: 1,
@@ -551,26 +565,34 @@ const styles = StyleSheet.create({
     gap: space.md,
   },
   removeBtn: {
-    width: touch.minTarget,
-    height: touch.minTarget,
+    // 不要用负外边距——那会把内容顶出容器，撑出横向滚动条。
+    // 触摸目标靠 hitSlop 补足（见组件里的 hitSlop）。
+    width: 24,
+    height: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },
   removeText: {
     color: color.danger,
-    fontSize: 26,
-    lineHeight: 28,
+    fontSize: 22,
+    lineHeight: 24,
   },
   rowPressed: {
     opacity: 0.6,
   },
   rowLabel: {
-    width: 92,
-    color: color.text,
-    fontSize: font.body,
+    color: color.textDim,
+    fontSize: font.label,
   },
   rowControl: {
-    flex: 1,
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: space.sm,
+    // 控件要能收缩，否则嵌套深了会撑出容器
+    flexShrink: 1,
+    minWidth: 0,
   },
   value: {
     color: color.accent,
@@ -603,6 +625,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: space.lg,
     marginTop: space.sm,
+    alignSelf: 'stretch',
   },
   previewTitle: {
     color: color.textDim,
@@ -613,5 +636,7 @@ const styles = StyleSheet.create({
     color: color.text,
     fontSize: font.body,
     lineHeight: 22,
+    // 不加这个，长句会溢出卡片而不是换行
+    flexShrink: 1,
   },
 });

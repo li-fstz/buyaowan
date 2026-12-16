@@ -74,6 +74,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: space.sm,
+    // 必须能收缩——嵌套深一层时可用宽度会变窄，
+    // 不收缩的话芯片会撑出一行而不是换行
+    flexShrink: 1,
+    minWidth: 0,
   },
   scrollRow: {
     flexDirection: 'row',
