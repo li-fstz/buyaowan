@@ -119,6 +119,34 @@ export function canRemove(form: FormNode): boolean {
   }
 }
 
+/**
+ * 某个位置的条件能不能删。
+ *
+ * UI 要靠它决定**要不要显示删除按钮**——
+ * 显示了却删不掉，比不显示更糟。
+ *
+ * 规则：
+ *   · group：至少留一个
+ *   · exclude：「保留」不能删（它是主体）；
+ *     排除项也不能删到只剩一个——diff 至少要 2 个参数
+ */
+export function canRemoveAt(form: FormNode, path: number[]): boolean {
+  if (path.length === 0) return false;
+  const parent = nodeAt(form, parentOf(path));
+  if (!parent) return false;
+  switch (parent.kind) {
+    case 'group':
+      return parent.children.length > 1;
+    case 'exclude':
+      // 第 0 个是「保留」，永远不能删
+      if (indexOf(path) === 0) return false;
+      // 删到只剩「保留」就违反 diff 的参数下限了
+      return parent.rest.length > 1;
+    default:
+      return false;
+  }
+}
+
 // ── 新建条件 ──────────────────────────────────────────────────
 
 /** 能加进容器的条件类型（叶子 + 组合子） */
@@ -261,6 +289,8 @@ export function removeCondition(form: FormNode, path: number[]): EditResult {
     case 'exclude': {
       // 第 0 个是「保留」，不能删
       if (indexOf(path) === 0) return fail('「保留」的条件不能删');
+      // 删到只剩「保留」的话，diff 就只有 1 个参数了（引擎要求至少 2 个）
+      if (parent.rest.length <= 1) return fail('至少要留一个「排除」的条件');
       const rest = parent.rest.filter((_, i) => i !== indexOf(path) - 1);
       return {
         ok: true,

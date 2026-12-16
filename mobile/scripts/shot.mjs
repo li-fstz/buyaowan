@@ -5,7 +5,8 @@
  */
 
 import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const url = process.argv[2] ?? 'http://localhost:8087/';
@@ -118,6 +119,7 @@ console.log('布局：', measure?.result?.value);
 // 截图（同一套模拟）
 const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
 if (shot?.data) {
+  mkdirSync(path.dirname(path.resolve(outPng)), { recursive: true });
   writeFileSync(outPng, Buffer.from(shot.data, 'base64'));
   console.log('截图：', outPng);
 }

@@ -13,6 +13,7 @@ import {
   addCondition,
   canAdd,
   canRemove,
+  canRemoveAt,
   changeConditionKind,
   moveCondition,
   newCondition,
@@ -239,6 +240,38 @@ test('canAdd / canRemove', () => {
   const exclude = formOf('(diff (weekday 1 2 3 4 5) 法定假日)');
   assert.equal(canAdd(exclude), true);
   assert.equal(canRemove(exclude), true); // 有排除项可以删
+});
+
+test('canRemoveAt：只在真能删的时候才该显示删除按钮', () => {
+  // group 有两个 → 两个都能删
+  const group = formOf('(& (weekday 1) (weekday 2))');
+  assert.equal(canRemoveAt(group, [0]), true);
+  assert.equal(canRemoveAt(group, [1]), true);
+
+  // group 只有一个 → 不能删
+  const one = formOf('(& (weekday 1))');
+  assert.equal(canRemoveAt(one, [0]), false);
+
+  // exclude 的「保留」不能删
+  const exclude = formOf('(diff (weekday 1 2 3 4 5) 法定假日 春节)');
+  assert.equal(canRemoveAt(exclude, [0]), false, '「保留」不能删');
+  assert.equal(canRemoveAt(exclude, [1]), true);
+  assert.equal(canRemoveAt(exclude, [2]), true);
+
+  // exclude 只剩一个排除项 → 删了 diff 就只有 1 个参数，引擎不允许
+  const oneRest = formOf('(diff (weekday 1 2 3 4 5) 法定假日)');
+  assert.equal(canRemoveAt(oneRest, [1]), false);
+
+  // 根节点不能删
+  assert.equal(canRemoveAt(group, []), false);
+});
+
+test('删：exclude 只剩一个排除项时不能删（diff 至少要 2 个参数）', () => {
+  const form = formOf('(diff (weekday 1 2 3 4 5) 法定假日)');
+  const result = removeCondition(form, [1]);
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.match(result.error, /至少要留一个/);
 });
 
 test('nodeAt：沿路径找节点', () => {

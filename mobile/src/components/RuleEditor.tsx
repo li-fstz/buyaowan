@@ -15,6 +15,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
   addCondition,
+  canRemoveAt,
   changeConditionKind,
   removeCondition,
   CONDITION_LABELS,
@@ -27,6 +28,9 @@ import { describeAst } from '../../../src/core/describe.ts';
 import { BottomSheet } from './BottomSheet.tsx';
 import { ChipGroup } from './ChipGroup.tsx';
 import { color, font, space, touch } from '../theme.ts';
+import { addDays, todayISO, weekdayCN } from '../../../src/core/date.ts';
+import { collectDates, parseExpr, print } from '../../../src/core/expr.ts';
+import type { RuleContext } from '../../../src/core/expr.ts';
 
 const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -37,9 +41,28 @@ export interface RuleEditorProps {
   onChange: (form: FormNode) => void;
   /** 上下文（下拉选项用） */
   ctx: FormContext;
+  /** 其它规则的定义——算命中日期要用 */
+  definitions: Record<string, string>;
+  /** 有没有可撤销的改动 */
+  canUndo: boolean;
+  /** 撤销 */
+  onUndo: () => void;
+  /** 删掉整条规则 */
+  onDeleteRule: () => void;
 }
 
-export function RuleEditor({ form, onChange, ctx }: RuleEditorProps) {
+/** 往前看多少天 */
+const PREVIEW_DAYS = 60;
+
+export function RuleEditor({
+  form,
+  onChange,
+  ctx,
+  definitions,
+  canUndo,
+  onUndo,
+  onDeleteRule,
+}: RuleEditorProps) {
   const [picker, setPicker] = useState<{
     path: number[];
     kind: 'ref' | 'condition';
@@ -53,15 +76,79 @@ export function RuleEditor({ form, onChange, ctx }: RuleEditorProps) {
     }
   }, [form, ctx]);
 
+  /** 命中哪些天——这是用户真正关心的结果 */
+  const hits = useMemo(() => {
+    try {
+      const ast = fromForm(form, ctx);
+      const expr = parseExpr(print(ast), { knownNames: ctx.ruleSets });
+      const today = todayISO();
+      const ruleCtx: RuleContext = {
+        ruleSets: definitions,
+        today,
+        cache: new Map(),
+        stack: [],
+      };
+      const end = addDays(today, PREVIEW_DAYS);
+      return collectDates(expr, today, end, ruleCtx);
+    } catch {
+      return [] as string[];
+    }
+  }, [form, ctx, definitions]);
+
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+      {/* 结果先说——用户要的是「哪天能买药」，不是控件 */}
+      <View style={styles.hitBox}>
+        <Text style={styles.hitTitle}>
+          接下来 {PREVIEW_DAYS} 天，这条规则管住 {hits.length} 天
+        </Text>
+        {hits.length > 0 ? (
+          <Text style={styles.hitList}>
+            {hits
+              .slice(0, 12)
+              .map((d) => `${d.slice(5)} ${weekdayCN(d)}`)
+              .join('  ')}
+            {hits.length > 12 ? ' …' : ''}
+          </Text>
+        ) : (
+          <Text style={styles.hitNone}>一天都没有——检查一下条件是不是太严了</Text>
+        )}
+      </View>
+
       <NodeView
         form={form}
+        root={form}
         path={[]}
         ctx={ctx}
         onChange={onChange}
         onPick={setPicker}
       />
+
+      {/* 操作条：撤销 + 删掉整条 */}
+      <View style={styles.actionBar}>
+        <Pressable
+          onPress={onUndo}
+          disabled={!canUndo}
+          style={({ pressed }) => [
+            styles.actionBtn,
+            !canUndo && styles.actionBtnOff,
+            pressed && canUndo && styles.rowPressed,
+          ]}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !canUndo }}
+        >
+          <Text style={[styles.actionText, !canUndo && styles.actionTextOff]}>
+            ↶ 撤销
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={onDeleteRule}
+          style={({ pressed }) => [styles.actionBtn, pressed && styles.rowPressed]}
+          accessibilityRole="button"
+        >
+          <Text style={[styles.actionText, styles.actionDanger]}>删掉整条规则</Text>
+        </Pressable>
+      </View>
 
       <View style={styles.previewBox}>
         <Text style={styles.previewTitle}>这条规则是</Text>
@@ -158,20 +245,31 @@ function replaceChild(form: FormNode, i: number, child: FormNode): FormNode {
 
 interface NodeViewProps {
   form: FormNode;
+  /** 根节点——所有路径操作都要用它，不能用局部 form */
+  root: FormNode;
   path: number[];
   ctx: FormContext;
   onChange: (form: FormNode) => void;
   onPick: (p: { path: number[]; kind: 'ref' | 'condition' }) => void;
 }
 
-function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
+function NodeView({ form, root, path, ctx, onChange, onPick }: NodeViewProps) {
+  /**
+   * 删除按钮——只在真能删的时候才给。
+   *
+   * 注意：判断和删除都要用 **root**。
+   * 局部 form 配全局路径，在深度 1 时碰巧能work，深度 2 就全错了。
+   */
+  const removeFor = (p: number[]) =>
+    canRemoveAt(root, p) ? () => onChange(removeAt(root, p)) : undefined;
+
   switch (form.kind) {
     case 'group':
       return (
         <Card
           title={form.op === 'and' ? '同时满足' : '任一满足'}
           onAdd={() => {
-            const result = addCondition(form, path, 'weekdays', ctx);
+            const result = addCondition(root, path, 'weekdays', ctx);
             if (result.ok) onChange(result.form);
           }}
         >
@@ -179,6 +277,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
             <NodeView
               key={i}
               form={child}
+              root={root}
               path={[...path, i]}
               ctx={ctx}
               onChange={onChange}
@@ -193,13 +292,14 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
         <Card
           title="保留，但排除这些"
           onAdd={() => {
-            const result = addCondition(form, path, 'ref', ctx);
+            const result = addCondition(root, path, 'ref', ctx);
             if (result.ok) onChange(result.form);
           }}
         >
           <Text style={styles.keepLabel}>保留</Text>
           <NodeView
             form={form.first}
+            root={root}
             path={[...path, 0]}
             ctx={ctx}
             onChange={onChange}
@@ -209,6 +309,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
             <NodeView
               key={i}
               form={child}
+              root={root}
               path={[...path, i + 1]}
               ctx={ctx}
               onChange={onChange}
@@ -225,6 +326,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
           <View style={styles.negatedBody}>
             <NodeView
               form={form.child}
+              root={root}
               path={[...path, 0]}
               ctx={ctx}
               onChange={onChange}
@@ -242,6 +344,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
         <Card title={cardTitleOf(form)}>
           <NodeView
             form={form.child}
+            root={root}
             path={[...path, 0]}
             ctx={ctx}
             onChange={onChange}
@@ -252,10 +355,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
 
     case 'weekdays':
       return (
-        <Row
-          label="星期"
-          onRemove={() => onChange(removeAt(form, path))}
-        >
+        <Row label="星期" onRemove={removeFor(path)}>
           <ChipGroup
             options={WEEKDAY_LABELS}
             selected={form.days}
@@ -263,7 +363,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
               const days = new Set(form.days);
               if (days.has(i)) days.delete(i);
               else days.add(i);
-              onChange(replaceAtPath(form, path, { ...form, days: [...days].sort() }));
+              onChange(replaceAtPath(root, path, { ...form, days: [...days].sort() }));
             }}
           />
         </Row>
@@ -271,7 +371,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
 
     case 'months':
       return (
-        <Row label="哪几个月">
+        <Row label="哪几个月" onRemove={removeFor(path)}>
           <ChipGroup
             options={Array.from({ length: 12 }, (_, i) => `${i + 1} 月`)}
             selected={form.months.map((m) => m - 1)}
@@ -280,7 +380,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
               const m = i + 1;
               if (months.has(m)) months.delete(m);
               else months.add(m);
-              onChange(replaceAtPath(form, path, { ...form, months: [...months].sort() }));
+              onChange(replaceAtPath(root, path, { ...form, months: [...months].sort() }));
             }}
           />
         </Row>
@@ -288,7 +388,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
 
     case 'daysOfMonth':
       return (
-        <Row label="每月几号">
+        <Row label="每月几号" onRemove={removeFor(path)}>
           <ChipGroup
             options={Array.from({ length: 31 }, (_, i) => `${i + 1}`)}
             selected={form.days.map((d) => d - 1)}
@@ -298,7 +398,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
               const d = i + 1;
               if (days.has(d)) days.delete(d);
               else days.add(d);
-              onChange(replaceAtPath(form, path, { ...form, days: [...days].sort() }));
+              onChange(replaceAtPath(root, path, { ...form, days: [...days].sort() }));
             }}
           />
         </Row>
@@ -306,21 +406,21 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
 
     case 'ref':
       return (
-        <Row label="规则集" onTap={() => onPick({ path, kind: 'ref' })}>
+        <Row label="规则集" onTap={() => onPick({ path, kind: 'ref' })} onRemove={removeFor(path)}>
           <Text style={styles.value}>{form.name || '（选一个）'}</Text>
         </Row>
       );
 
     case 'date':
       return (
-        <Row label="日期">
+        <Row label="日期" onRemove={removeFor(path)}>
           <Text style={styles.value}>{form.date}</Text>
         </Row>
       );
 
     case 'dateRange':
       return (
-        <Row label="区间">
+        <Row label="区间" onRemove={removeFor(path)}>
           <Text style={styles.value}>
             {form.from} 到 {form.to}
           </Text>
@@ -329,7 +429,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
 
     case 'daySpan':
       return (
-        <Row label="每月起止">
+        <Row label="每月起止" onRemove={removeFor(path)}>
           <Text style={styles.value}>
             {form.start} 号起，连续 {form.span} 天
           </Text>
@@ -338,7 +438,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
 
     case 'roster':
       return (
-        <Row label="轮转">
+        <Row label="轮转" onRemove={removeFor(path)}>
           <Text style={styles.value}>
             {form.base} 起，{form.period} 天一轮
           </Text>
@@ -347,7 +447,7 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
 
     case 'parity':
       return (
-        <Row label="间隔">
+        <Row label="间隔" onRemove={removeFor(path)}>
           <Text style={styles.value}>
             {form.odd ? '奇数轮' : '偶数轮'}
             {form.base ? `（基准 ${form.base}）` : ''}
@@ -365,14 +465,14 @@ function NodeView({ form, path, ctx, onChange, onPick }: NodeViewProps) {
 
     case 'years':
       return (
-        <Row label="哪几年">
+        <Row label="哪几年" onRemove={removeFor(path)}>
           <Text style={styles.value}>{form.years.join('、')} 年</Text>
         </Row>
       );
 
     case 'raw':
       return (
-        <Row label="源码" onTap={() => onPick({ path, kind: 'condition' })}>
+        <Row label="源码" onTap={() => onPick({ path, kind: 'condition' })} onRemove={removeFor(path)}>
           <Text style={styles.mono} numberOfLines={2}>
             {form.source}
           </Text>
@@ -626,6 +726,59 @@ const styles = StyleSheet.create({
     padding: space.lg,
     marginTop: space.sm,
     alignSelf: 'stretch',
+  },
+  hitBox: {
+    backgroundColor: color.accentSoft,
+    borderRadius: 12,
+    padding: space.lg,
+    marginBottom: touch.gap,
+    alignSelf: 'stretch',
+    borderWidth: 1,
+    borderColor: color.accent,
+  },
+  hitTitle: {
+    color: color.text,
+    fontSize: font.body,
+    fontWeight: '700',
+    marginBottom: space.xs,
+  },
+  hitList: {
+    color: color.text,
+    fontSize: font.label,
+    lineHeight: 20,
+  },
+  hitNone: {
+    color: color.textDim,
+    fontSize: font.label,
+  },
+  actionBar: {
+    flexDirection: 'row',
+    gap: space.sm,
+    marginTop: space.sm,
+    alignSelf: 'stretch',
+  },
+  actionBtn: {
+    flex: 1,
+    minHeight: touch.minTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: color.card,
+    borderWidth: 1,
+    borderColor: color.border,
+  },
+  actionBtnOff: {
+    opacity: 0.45,
+  },
+  actionText: {
+    color: color.text,
+    fontSize: font.body,
+  },
+  actionTextOff: {
+    color: color.textDim,
+  },
+  actionDanger: {
+    color: color.danger,
   },
   previewTitle: {
     color: color.textDim,
